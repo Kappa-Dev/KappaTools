@@ -135,7 +135,7 @@ jobs:
       - name: Deploy Linux release
         uses: WebFreak001/deploy-nightly@v3.2.0
         with:
-          upload_url: https://uploads.github.com/repos/Kappa-Dev/KappaTools/releases/492425206/assets{?name,label} # find out this value by opening https://api.github.com/repos/<owner>/<repo>/releases in your browser and copy the full "upload_url" value including the {?name,label} part
+          upload_url: https://uploads.github.com/repos/Kappa-Dev/KappaTools/releases/492455513/assets{?name,label} # find out this value by opening https://api.github.com/repos/<owner>/<repo>/releases in your browser and copy the full "upload_url" value including the {?name,label} part
           release_id: 308266490 # same as above (id can just be taken out the upload_url, it's used to find old releases)
           asset_path: ./Kappapp.tar.gz # path to archive to upload
           asset_name: Kappapp.linux.tar.gz # name to upload the release as, use $$ to insert date (YYYYMMDD) and 6 letter commit hash
@@ -177,7 +177,7 @@ jobs:
       - name: Deploy Windows release
         uses: WebFreak001/deploy-nightly@v3.2.0
         with:
-          upload_url: https://uploads.github.com/repos/Kappa-Dev/KappaTools/releases/492425206/assets{?name,label} # find out this value by opening https://api.github.com/repos/<owner>/<repo>/releases in your browser and copy the full "upload_url" value including the {?name,label} part
+          upload_url: https://uploads.github.com/repos/Kappa-Dev/KappaTools/releases/492455513/assets{?name,label} # find out this value by opening https://api.github.com/repos/<owner>/<repo>/releases in your browser and copy the full "upload_url" value including the {?name,label} part
           release_id: 308266490 # same as above (id can just be taken out the upload_url, it's used to find old releases)
           asset_path: ./Kappapp.app.zip # path to archive to upload
           asset_name: Kappapp.macos.app.zip # name to upload the release as, use $$ to insert date (YYYYMMDD) and 6 letter commit hash
@@ -215,7 +215,7 @@ jobs:
       - name: Deploy Windows release
         uses: WebFreak001/deploy-nightly@v3.2.0
         with:
-          upload_url: https://uploads.github.com/repos/Kappa-Dev/KappaTools/releases/492425206/assets{?name,label} # find out this value by opening https://api.github.com/repos/<owner>/<repo>/releases in your browser and copy the full "upload_url" value including the {?name,label} part
+          upload_url: https://uploads.github.com/repos/Kappa-Dev/KappaTools/releases/492455513/assets{?name,label} # find out this value by opening https://api.github.com/repos/<owner>/<repo>/releases in your browser and copy the full "upload_url" value including the {?name,label} part
           release_id: 308266490 # same as above (id can just be taken out the upload_url, it's used to find old releases)
           asset_path: ./KappappWin.zip  # path to archive to upload
           asset_name: KappappWin.zip # name to upload the release as, use $$ to insert date (YYYYMMDD) and 6 letter commit hash
