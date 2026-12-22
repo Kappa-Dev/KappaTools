@@ -18,6 +18,9 @@ let showDeadAgentsParamId = Js.string "kappappShowDeadAgents"
 let showIrreversibleTransitionsParamId =
   Js.string "kappappShowIrreversibleTransition"
 
+let enableIncrementalAnalysisParamId =
+  Js.string "kappappEnableIncrementalAnalysis"
+
 type parameters = {
   plot_period: float;
   pause_condition: string;
@@ -26,6 +29,7 @@ type parameters = {
   show_dead_rules: bool;
   show_dead_agents: bool;
   show_non_weakly_reversible_transitions: bool;
+  enable_incremental_analysis: bool;
 }
 
 type a_project = {
@@ -90,6 +94,7 @@ let init_default_parameters =
     show_dead_rules = true;
     show_dead_agents = true;
     show_non_weakly_reversible_transitions = false;
+    enable_incremental_analysis = true;
   }
 
 let init_state =
@@ -172,6 +177,12 @@ let set_parameters_as_default () =
           else
             ls##removeItem showIrreversibleTransitionsParamId
         in
+        let () =
+          if pa.enable_incremental_analysis then
+            ls##setItem enableIncrementalAnalysisParamId (Js.string "true")
+          else
+            ls##setItem enableIncrementalAnalysisParamId (Js.string "false")
+        in
         ())
   in
   set_state
@@ -210,9 +221,12 @@ let set_show_non_weakly_reversible_transitions
   update_parameters (fun param ->
       { param with show_non_weakly_reversible_transitions })
 
+let set_enable_incremental_analysis enable_incremental_analysis =
+  update_parameters (fun param -> { param with enable_incremental_analysis })
+
 let update_state project project_catalog default_parameters project_parameters =
   project.project_manager#project_parse
-    ~patternSharing:Pattern.Compatible_patterns []
+    ~patternSharing:Pattern.Compatible_patterns [] false
   >>= fun (out : unit Api.result) ->
   set_state
     {
@@ -311,16 +325,24 @@ let model : model React.signal =
       })
     state
 
-let sync () : unit Api.lwt_result =
+let sync force () : unit Api.lwt_result =
   match (React.S.value state).project_current with
   | None -> Lwt.return (Result_util.ok ())
   | Some current ->
     current.project_manager#project_parse
-      ~patternSharing:Pattern.Compatible_patterns []
+      ~patternSharing:Pattern.Compatible_patterns [] force
     >>= fun out ->
     let st = React.S.value state in
     let () = set_state { st with project_version = succ st.project_version } in
     Lwt.return out
+
+let sync_no_compilation () : unit Api.lwt_result =
+  match (React.S.value state).project_current with
+  | None -> Lwt.return (Result_util.ok ())
+  | Some _ ->
+    let st = React.S.value state in
+    let () = set_state { st with project_version = succ st.project_version } in
+    Lwt.return (Result_util.ok ())
 
 let remove_files manager =
   manager#file_catalog
@@ -368,7 +390,7 @@ let remove_project project_id =
         }
     in
     let () = current.project_manager#terminate in
-    sync () >>= fun out'' ->
+    sync true () >>= fun out'' ->
     Lwt.return (Api_common.result_combine [ out'; out'' ])
   with Not_found ->
     Lwt.return
@@ -427,6 +449,11 @@ let init_show_non_weakly_reversible_transitions (arg : string list) : unit =
   match arg with
   | [] -> ()
   | h :: _ -> set_show_non_weakly_reversible_transitions (h <> "false")
+
+let init_enable_incremental_analysis (arg : string list) : unit =
+  match arg with
+  | [] -> ()
+  | h :: _ -> set_enable_incremental_analysis (h <> "false")
 
 let init existing_projects : unit Lwt.t =
   let arg_plot_period =
@@ -520,6 +547,19 @@ let init existing_projects : unit Lwt.t =
     in
     Common_state.url_args ~default "show_non_weakly_reversible_transitions"
   in
+  let arg_enable_incremental_analysis =
+    let default =
+      Js.Optdef.case
+        Dom_html.window##.localStorage
+        (fun () -> [])
+        (fun st ->
+          Js.Opt.case
+            (st##getItem enableIncrementalAnalysisParamId)
+            (fun () -> [])
+            (fun x -> [ Js.to_string x ]))
+    in
+    Common_state.url_args ~default "enable_incremental_analysis"
+  in
   let () = init_plot_period arg_plot_period in
   let () = init_pause_condition arg_pause_condition in
   let () = init_model_seed arg_model_seed in
@@ -530,6 +570,7 @@ let init existing_projects : unit Lwt.t =
     init_show_non_weakly_reversible_transitions
       arg_show_irreversible_transitions
   in
+  let () = init_enable_incremental_analysis arg_enable_incremental_analysis in
 
   let projects = Common_state.url_args ~default:[ "default" ] "project" in
   let rec add_projects projects : unit Lwt.t =

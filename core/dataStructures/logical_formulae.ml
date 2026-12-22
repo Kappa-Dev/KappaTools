@@ -199,3 +199,36 @@ let rec get_list_of_predicates = function
     let gp1 = get_list_of_predicates g1 in
     let gp2 = get_list_of_predicates g2 in
     merge_guards gp1 gp2
+
+let rec rename_pos rename_pos1 rename a =
+  match a with
+  | P a -> P (rename_pos1 rename a)
+  | NOT a -> NOT (rename_pos rename_pos1 rename a)
+  | IMPLY (a, b) ->
+    IMPLY (rename_pos rename_pos1 rename a, rename_pos rename_pos1 rename b)
+  | AND (a, b) ->
+    AND (rename_pos rename_pos1 rename a, rename_pos rename_pos1 rename b)
+  | OR (a, b) ->
+    OR (rename_pos rename_pos1 rename a, rename_pos rename_pos1 rename b)
+  | False | True -> a
+
+let rec diff_pos diff_atom (a : 'a formula) a' l =
+  match a, a' with
+  | P a, P a' -> diff_atom a a' l
+  | NOT a, NOT a' -> diff_pos diff_atom a a' l
+  | IMPLY (a1, a2), IMPLY (a1', a2')
+  | OR (a1, a2), OR (a1', a2')
+  | AND (a1, a2), AND (a1', a2') ->
+    diff_pos diff_atom a2 a2' (diff_pos diff_atom a1 a1' l)
+  | False, False | True, True -> l
+  | ( (P _ | NOT _ | IMPLY _ | OR _ | AND _ | True | False),
+      (P _ | NOT _ | IMPLY _ | OR _ | AND _ | True | False) ) ->
+    failwith (invalid_arg "diff_pos")
+
+let rec fold_pos fold_atom f (a : 'a formula) l =
+  match a with
+  | P a -> fold_atom f a l
+  | NOT a -> fold_pos fold_atom f a l
+  | IMPLY (a1, a2) | OR (a1, a2) | AND (a1, a2) ->
+    fold_pos fold_atom f a2 (fold_pos fold_atom f a1 l)
+  | False | True -> l

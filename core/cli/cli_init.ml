@@ -13,7 +13,9 @@ type preprocessed_ast = {
   cflowFile: string option;
   ast_compiled_data: LKappa_compiler.ast_compiled_data;
   overwrite_init:
-    (LKappa.rule_mixture, Raw_mixture.t, int) Ast.init_statement list option;
+    (int option * (LKappa.rule_mixture, Raw_mixture.t, int) Ast.init_statement)
+    list
+    option;
   overwrite_t0: float option;
 }
 
@@ -54,9 +56,12 @@ let preprocess_ast ~warning ~debug_mode ?kasim_args cli_args
     | Some file ->
       let compil =
         match syntax_version with
-        | Ast.V4 -> Klexer4.compile Format.std_formatter Ast.empty_compil file
+        | Ast.V4 ->
+          Klexer4.compile Format.std_formatter Ast.empty_compil
+            ~all_rules_in_ws:false ~rules_in_ws:[] file
         | Ast.V3 ->
-          KappaLexer.compile Format.std_formatter Ast.empty_compil file
+          KappaLexer.compile Format.std_formatter Ast.empty_compil
+            ~all_rules_in_ws:false ~rules_in_ws:[] file
       in
       let conf, _, _, _ = Configuration.parse compil.Ast.configurations in
       ( Some
@@ -78,16 +83,40 @@ let preprocess_ast ~warning ~debug_mode ?kasim_args cli_args
     overwrite_t0;
   }
 
-let get_ast_from_list_of_files syntax_version file_list =
-  let compiling_function =
-    match syntax_version with
-    | Ast.V4 -> Klexer4.compile Format.std_formatter
-    | Ast.V3 -> KappaLexer.compile Format.std_formatter
+let get_ast_from_list_of_files ~current_chapter ~rules_in_ws ~removed_rules
+    syntax_version file_list =
+  let rec remove_rules current_index rules indexes_to_remove =
+    match rules, indexes_to_remove with
+    | [], _ | _, [] -> rules
+    | r :: rules, i :: indexes ->
+      if current_index > i then
+        remove_rules (current_index + 1) (r :: rules) indexes
+      else if i = current_index then
+        remove_rules (current_index + 1) rules indexes
+      else
+        r :: remove_rules (current_index + 1) rules (i :: indexes)
   in
-  List.fold_left compiling_function Ast.empty_compil file_list
+  let compiling_function all_rules_in_ws =
+    match syntax_version with
+    | Ast.V4 ->
+      Klexer4.compile Format.std_formatter ~all_rules_in_ws ~rules_in_ws
+    | Ast.V3 ->
+      KappaLexer.compile Format.std_formatter ~all_rules_in_ws ~rules_in_ws
+  in
+  let compil =
+    List.fold_left (compiling_function false) Ast.empty_compil file_list
+  in
+  let compil =
+    List.fold_left (compiling_function true) compil current_chapter
+  in
+  { compil with Ast.rules = remove_rules 0 compil.Ast.rules removed_rules }
 
 let get_ast_from_cli_args cli_args =
-  get_ast_from_list_of_files cli_args.Run_cli_args.syntaxVersion
+  get_ast_from_list_of_files
+    ~current_chapter:cli_args.Run_cli_args.currentChapter
+    ~rules_in_ws:cli_args.Run_cli_args.rules_in_working_set
+    ~removed_rules:cli_args.Run_cli_args.rules_to_remove
+    cli_args.Run_cli_args.syntaxVersion
     cli_args.Run_cli_args.inputKappaFileNames
 
 let get_preprocessed_ast_from_cli_args ~warning ~debug_mode
@@ -100,7 +129,11 @@ let get_preprocessed_ast_from_cli_args ~warning ~debug_mode
         string,
         Ast.rule )
       Ast.compil =
-    get_ast_from_list_of_files cli_args.Run_cli_args.syntaxVersion
+    get_ast_from_list_of_files
+      ~current_chapter:cli_args.Run_cli_args.currentChapter
+      ~rules_in_ws:cli_args.Run_cli_args.rules_in_working_set
+      ~removed_rules:cli_args.Run_cli_args.rules_to_remove
+      cli_args.Run_cli_args.syntaxVersion
       cli_args.Run_cli_args.inputKappaFileNames
   in
   preprocess_ast ~warning ~debug_mode cli_args ~kasim_args ast
@@ -180,7 +213,11 @@ let get_pack_from_marshalizedfile ~warning kasim_args cli_args marshalized_file
     | None -> { compilation_result; alg_overwrite; overwrite_t0 = None }
     | Some file ->
       let compil =
-        get_ast_from_list_of_files cli_args.Run_cli_args.syntaxVersion [ file ]
+        get_ast_from_list_of_files
+          ~current_chapter:cli_args.Run_cli_args.currentChapter
+          ~rules_in_ws:cli_args.Run_cli_args.rules_in_working_set
+          ~removed_rules:cli_args.Run_cli_args.rules_to_remove
+          cli_args.Run_cli_args.syntaxVersion [ file ]
       in
       let overwrite_t0 : float option =
         (Configuration.parse compil.Ast.configurations |> fun (a, _, _, _) -> a)

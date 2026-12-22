@@ -1,0 +1,8 @@
+Command line:
+% ./KaSaIncremental essai.ka essai2.ka --do-restart-fixpoint-iterations --print-efficiency 
+
+On prompt:
+> update file essai_diff.ka as essai.ka 
+
+#no relation at the beginning. 
+#then site x = site y 

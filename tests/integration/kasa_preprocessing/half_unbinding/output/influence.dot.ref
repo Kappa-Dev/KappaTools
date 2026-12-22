@@ -1,6 +1,6 @@
 #Download sources/binaries at https://github.com/Kappa-Dev/KaSim
 #
-#Command line is: KaSa haft_unbinding.ka --debugging-mode --output-directory output -syntax 4
+#Command line is: KaSa haft_unbinding.ka --output-directory output -syntax 4
 #
 #This file contains the description of the influence map in dot.
 #Please use graphviz (http://www.graphviz.org) or OmniGraffle to export it to a PDF
@@ -8,4 +8,5 @@
 digraph G{
 "r0" [shape=box fillcolor="#87ceeb" style=filled];
 "r1" [shape=box fillcolor="#87ceeb" style=filled];
+"r1" -> "r0" [label="[1->0]" color="green"];
 }

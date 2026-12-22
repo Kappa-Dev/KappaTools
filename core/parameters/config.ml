@@ -17,8 +17,8 @@
 
 (** if unsafe = true, then whenever an exception is raised, a default value is output, and no exception is raised*)
 
-let date = "<2015.01.23"
-let version = "4.01"
+let date = "<2016.04.03"
+let version = "4.01 (incremental)"
 let output_directory = ref "output"
 let output_cm_directory = ref "output"
 let output_im_directory = ref "output"
@@ -146,3 +146,9 @@ let backdoor_nbr_of_non_weakly_reversible_transitions = ref false
 let backdoor_timing = ref false
 let backdoor_file = ref "benchmark.tex"
 let backdoor_directory = ref ""
+
+(* Choosing a working set (for the incremental analysis) *)
+let current_chapter = ref ([] : string list)
+let rules_in_working_set = ref ([] : int list)
+let rules_to_remove = ref ([] : int list)
+let do_restart_fixpoint_iterations = ref true

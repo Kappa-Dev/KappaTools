@@ -21,6 +21,8 @@ module Domain = struct
     global_static_information: Analyzer_headers.global_static_information;
   }
 
+  let domain_name = "static_cm"
+
   type local_dynamic_information = unit
 
   type dynamic_information = {
@@ -46,29 +48,56 @@ module Domain = struct
   (**************************************************************************)
   (*implementations*)
 
-  let initialize static dynamic error =
+  let initialize ?patch ~modified_agents static dynamic error =
+    let parameters = Analyzer_headers.get_parameter static in
     let init_global_dynamic_information = { local = (); global = dynamic } in
-    let parameter = Analyzer_headers.get_parameter static in
     let kappa_handler = Analyzer_headers.get_kappa_handler static in
     let init_global_static_information =
       { global_static_information = static }
     in
     let error, event_list =
-      Ckappa_sig
-      .Agent_type_site_state_nearly_Inf_Int_Int_Int_storage_Imperatif_Imperatif_Imperatif
-      .fold parameter error
-        (fun _ error (i, (j, k)) (i', j', k') event_list ->
-          ( error,
-            Communication.See_a_new_bond ((i, j, k), (i', j', k')) :: event_list
-          ))
-        kappa_handler.Cckappa_sig.dual []
+      match patch with
+      | Some (_static, (), new_elts) ->
+        (match new_elts.Diff.former_dual with
+        | Some former_dual ->
+          Ckappa_sig
+          .Agent_type_site_state_nearly_Inf_Int_Int_Int_storage_Imperatif_Imperatif_Imperatif
+          .fold2 parameters error
+            (fun _ error _ _ list -> error, list)
+            (fun _ error (i, (j, k)) (i', j', k') event_list ->
+              ( error,
+                Communication.See_a_new_bond ((i, j, k), (i', j', k'))
+                :: event_list ))
+            (fun _ error _ _ _ list -> error, list)
+            former_dual kappa_handler.Cckappa_sig.dual []
+        | None ->
+          Ckappa_sig
+          .Agent_type_site_state_nearly_Inf_Int_Int_Int_storage_Imperatif_Imperatif_Imperatif
+          .fold parameters error
+            (fun _ error (i, (j, k)) (i', j', k') event_list ->
+              ( error,
+                Communication.See_a_new_bond ((i, j, k), (i', j', k'))
+                :: event_list ))
+            kappa_handler.Cckappa_sig.dual [])
+      | None ->
+        Ckappa_sig
+        .Agent_type_site_state_nearly_Inf_Int_Int_Int_storage_Imperatif_Imperatif_Imperatif
+        .fold parameters error
+          (fun _ error (i, (j, k)) (i', j', k') event_list ->
+            ( error,
+              Communication.See_a_new_bond ((i, j, k), (i', j', k'))
+              :: event_list ))
+          kappa_handler.Cckappa_sig.dual []
     in
     ( error,
       init_global_static_information,
       init_global_dynamic_information,
+      modified_agents,
       event_list )
 
-  let complete_wake_up_relation _static error wake_up = error, wake_up
+  let complete_wake_up_relation ?patch _static error wake_up =
+    let _ = patch in
+    error, wake_up
 
   (**************************************************************************)
 
@@ -105,7 +134,10 @@ module Domain = struct
   (**************************************************************************)
   (*Implementation*)
 
-  let add_initial_state _static dynamic error _species = error, dynamic, []
+  let add_initial_state ~new_init ?patch ?modified_agents _static dynamic error
+      _species =
+    let _ = modified_agents, new_init, patch in
+    error, dynamic, []
 
   (**************************************************************************)
 
@@ -140,4 +172,6 @@ module Domain = struct
 
   let get_dead_rules _static _dynamic = Analyzer_headers.dummy_dead_rules
   let get_side_effects _static _dynamic = Analyzer_headers.dummy_side_effects
+  let enable_or_disable_rule static dynamic error _ = error, dynamic, static
+  let map_mvbdu _f errors static dynamic = errors, (static, dynamic)
 end

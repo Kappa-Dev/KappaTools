@@ -8,3 +8,4 @@
 
 val set_content : filename:string -> filecontent:string -> unit
 val with_file : ((string * string) Api.result -> unit Api.lwt_result) -> unit
+val enable_or_disable_rule : string -> bool -> unit

@@ -20,6 +20,7 @@ type position = Loc.t
 type agent_name = string
 type guard_name = string
 type site_name = string
+type rule_label = string
 type internal_state = string
 type counter_name = string
 type counter_state = int
@@ -34,11 +35,13 @@ type c_agent_id
 type c_link_value
 type c_counter_name
 type c_guard_parameter
+type c_working_set_index
 type c_site_or_guard_p = Site of c_site_name | Guard_p of c_guard_parameter
 type c_mvbdu_var
 
 (****************************************************************************)
 
+val hack_to_separate_sites_id_from_guard_id : c_site_name
 val rule_id_to_json : c_rule_id -> Yojson.Basic.t
 val rule_id_of_json : Yojson.Basic.t -> c_rule_id
 val write_c_rule_id : Buffer.t -> c_rule_id -> unit
@@ -46,6 +49,7 @@ val string_of_c_rule_id : ?len:int -> c_rule_id -> string
 val read_c_rule_id : Yojson.Safe.lexer_state -> Lexing.lexbuf -> c_rule_id
 val c_rule_id_of_string : string -> c_rule_id
 val string_of_c_link_value : c_link_value -> string
+val string_of_working_set_index : c_working_set_index -> string
 val dummy_agent_name : c_agent_name
 val dummy_site_name : c_site_name
 val dummy_guard_parameter : c_guard_parameter
@@ -76,6 +80,7 @@ val state_index_of_int : int -> c_state
 val int_of_state_index : c_state -> int
 val string_of_state_index : c_state -> string
 val guard_parameter_of_int : int -> c_guard_parameter
+val working_set_index_of_int : int -> c_working_set_index
 val mvbdu_var_of_int : int -> c_mvbdu_var
 val int_of_mvbdu_var : c_mvbdu_var -> int
 val mvbdu_var_of_site : c_site_name -> c_mvbdu_var
@@ -85,6 +90,7 @@ val mvbdu_var_of_site_or_guard_p :
   c_site_or_guard_p -> c_site_name -> c_mvbdu_var
 
 val int_of_guard_parameter : c_guard_parameter -> int
+val int_of_working_set_index : c_working_set_index -> int
 
 val site_or_guard_p_of_mvbdu_var :
   c_mvbdu_var -> c_site_name -> c_site_or_guard_p
@@ -135,7 +141,9 @@ val get_agent_shape :
 val get_agent_color :
   c_site_name -> Remanent_parameters_sig.parameters -> Graph_loggers_sig.color
 
-val get_list_of_guard_parameters : c_guard_parameter -> c_guard_parameter list
+val get_list_of_guard_parameters :
+  ?starting:c_guard_parameter -> c_guard_parameter -> c_guard_parameter list
+
 val compare_unit : unit -> unit -> int
 val compare_unit_agent_name : unit -> unit -> c_agent_name
 val compare_unit_guard_parameter : unit -> unit -> c_guard_parameter
@@ -222,7 +230,7 @@ type 'pattern rule = {
   ast_no_rate: string;
   original_ast: string;
   original_ast_no_rate: string;
-  from_a_biderectional_rule: bool;
+  from_a_bidirectional_rule: bool;
 }
 
 type ('pattern, 'rule) perturbation =
@@ -420,6 +428,9 @@ module MvbduVar_map_and_set :
 
 module GuardP_map_and_set :
   Map_wrapper.S_with_logs with type elt = c_guard_parameter
+
+module Rule_label_map_and_set :
+  Map_wrapper.S_with_logs with type elt = rule_label
 
 type c_interface = c_port Site_map_and_set.Map.t
 
@@ -633,6 +644,9 @@ module AgentsSiteState_map_and_set :
   Map_wrapper.S_with_logs
     with type elt = c_agent_id * c_agent_name * c_site_name * c_state
 
+module Ws_index_map_and_set :
+  Map_wrapper.S_with_logs with type elt = c_working_set_index
+
 type pair_of_states = c_state option * c_state option
 
 module AgentsSitePState_map_and_set :
@@ -676,66 +690,11 @@ type side_effects = {
 
 val empty_side_effects : side_effects
 
-(*****************************************************************************)
-(*MVBDU OF THE GUARDS*)
-(*****************************************************************************)
-
-val mvbdu_or_for_guards :
-  Remanent_parameters_sig.parameters ->
-  Views_bdu.handler ->
-  Exception_without_parameter.exceptions_caught_and_uncaught ->
-  Views_bdu.mvbdu ->
-  Views_bdu.mvbdu ->
-  Views_bdu.mvbdu ->
-  Exception_without_parameter.exceptions_caught_and_uncaught
-  * Views_bdu.handler
-  * Views_bdu.mvbdu
-
-val mvbdu_and_for_guards :
-  Remanent_parameters_sig.parameters ->
-  Views_bdu.handler ->
-  Exception_without_parameter.exceptions_caught_and_uncaught ->
-  Views_bdu.mvbdu ->
-  Views_bdu.mvbdu ->
-  Exception_without_parameter.exceptions_caught_and_uncaught
-  * Views_bdu.handler
-  * Views_bdu.mvbdu
-
-val mvbdu_not_for_guards :
-  Remanent_parameters_sig.parameters ->
-  Views_bdu.handler ->
-  Exception_without_parameter.exceptions_caught_and_uncaught ->
-  Views_bdu.mvbdu ->
-  Views_bdu.mvbdu ->
-  Exception_without_parameter.exceptions_caught_and_uncaught
-  * Views_bdu.handler
-  * Views_bdu.mvbdu
-
-val mvbdu_is_true_for_guards :
-  Remanent_parameters_sig.parameters ->
-  Views_bdu.handler ->
-  Exception_without_parameter.exceptions_caught_and_uncaught ->
-  Views_bdu.mvbdu ->
-  Views_bdu.mvbdu ->
-  Exception_without_parameter.exceptions_caught_and_uncaught
-  * Views_bdu.handler
-  * bool
-
-val mvbdu_is_false_for_guards :
-  Remanent_parameters_sig.parameters ->
-  Views_bdu.handler ->
-  Exception_without_parameter.exceptions_caught_and_uncaught ->
-  Views_bdu.mvbdu ->
-  Exception_without_parameter.exceptions_caught_and_uncaught
-  * Views_bdu.handler
-  * bool
-
 val guard_to_bdu :
   Remanent_parameters_sig.parameters ->
   Exception_without_parameter.exceptions_caught_and_uncaught ->
   Views_bdu.handler ->
   c_guard_parameter LKappa.guard ->
-  Views_bdu.mvbdu ->
   c_site_name ->
   Exception_without_parameter.exceptions_caught_and_uncaught
   * Views_bdu.handler
@@ -746,8 +705,23 @@ val guard_to_bdu_opt :
   Exception_without_parameter.exceptions_caught_and_uncaught ->
   Views_bdu.handler ->
   c_guard_parameter LKappa.guard option ->
-  Views_bdu.mvbdu ->
   c_site_name ->
   Exception_without_parameter.exceptions_caught_and_uncaught
   * Views_bdu.handler
   * Views_bdu.mvbdu
+
+val rename_pos_agent_sig : agent_sig Loc.rename_pos
+val rename_pos_agent : agent Loc.rename_pos
+val rename_pos_mixture : mixture Loc.rename_pos
+val rename_pos_rule : 'mixture Loc.rename_pos -> 'mixture rule Loc.rename_pos
+
+val rename_pos_perturbation_with_errors :
+  ('parameters, 'errors, 'c) Loc.rename_pos_with_errors ->
+  ('parameters, 'errors, 'd) Loc.rename_pos_with_errors ->
+  ( 'parameters,
+    'errors,
+    ('c, 'c, 'e, 'd) Ast.perturbation )
+  Loc.rename_pos_with_errors
+
+val rename_pos_compil :
+  (agent, agent_sig, mixture, mixture, mixture rule) compil Loc.rename_pos

@@ -23,6 +23,9 @@ Reachability analysis...
 
 		A(x{u},y{u},z{u})
 
+		Update information about potential double bindings
+
+
 			(rule A(x{u}[.]) -> A(x{p}[.]) (File "../verbosity.ka", line 2, characters 0-28:)) should be investigated
 			(rule A(x{p}[.] y{u}[.]) -> A(x{p}[.] y{p}[.]) (File "../verbosity.ka", line 3, characters 0-44:)) should be investigated
 			(rule A(x{p}[.] y{p}[.] z{u}[.]) -> A(x{o}[.] y{p}[.] z{q}[.]) (File "../verbosity.ka", line 4, characters 0-60:)) should be investigated
@@ -41,6 +44,9 @@ Reachability analysis...
 
 		A(x{p},y{u},z{u})
 
+		Update information about potential double bindings
+
+
 			(rule A(x{u}[.]) -> A(x{p}[.]) (File "../verbosity.ka", line 2, characters 0-28:)) should be investigated
 
 	Applying rule A(x{p}[.] y{u}[.]) -> A(x{p}[.] y{p}[.]) (File "../verbosity.ka", line 3, characters 0-44:):
@@ -51,6 +57,9 @@ Reachability analysis...
 		Updating the views for A(x{},y{},z{})
 
 		A(x{p},y{p},z{u})
+
+		Update information about potential double bindings
+
 
 			(rule A(x{p}[.] y{u}[.]) -> A(x{p}[.] y{p}[.]) (File "../verbosity.ka", line 3, characters 0-44:)) should be investigated
 
@@ -63,6 +72,9 @@ Reachability analysis...
 
 		A(x{o},y{p},z{q})
 
+		Update information about potential double bindings
+
+
 			(rule A(x{p}[.] y{p}[.] z{u}[.]) -> A(x{o}[.] y{p}[.] z{q}[.]) (File "../verbosity.ka", line 4, characters 0-60:)) should be investigated
 
 	Applying rule A(x{u}[.]) -> A(x{q}[.]) (File "../verbosity.ka", line 5, characters 0-28:):
@@ -73,6 +85,9 @@ Reachability analysis...
 		Updating the views for A(x{},y{},z{})
 
 		A(x{q},y{u},z{u})
+
+		Update information about potential double bindings
+
 
 			(rule A(x{u}[.]) -> A(x{q}[.]) (File "../verbosity.ka", line 5, characters 0-28:)) should be investigated
 
@@ -85,6 +100,9 @@ Reachability analysis...
 
 		A(x{q},y{q},z{u})
 
+		Update information about potential double bindings
+
+
 			(rule A(x{q}[.] y{u}[.]) -> A(x{q}[.] y{q}[.]) (File "../verbosity.ka", line 6, characters 0-44:)) should be investigated
 
 	Applying rule A(y{q}[.] z{u}[.]) -> A(y{q}[.] z{q}[.]) (File "../verbosity.ka", line 7, characters 0-44:):
@@ -96,6 +114,9 @@ Reachability analysis...
 
 		A(x{q},y{q},z{q})
 
+		Update information about potential double bindings
+
+
 			(rule A(y{q}[.] z{u}[.]) -> A(y{q}[.] z{q}[.]) (File "../verbosity.ka", line 7, characters 0-44:)) should be investigated
 
 	Applying rule KO (File "../verbosity.ka", line 8, characters 0-49:):
@@ -103,36 +124,57 @@ Reachability analysis...
 
 	Applying rule . -> A(x{u}[.] y{u}[.] z{u}[.]) (File "../verbosity.ka", line 1, characters 0-35:):
 		the precondition is satisfied
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x{u}[.]) -> A(x{p}[.]) (File "../verbosity.ka", line 2, characters 0-28:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},y{},z{})
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x{p}[.] y{u}[.]) -> A(x{p}[.] y{p}[.]) (File "../verbosity.ka", line 3, characters 0-44:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},y{},z{})
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x{p}[.] y{p}[.] z{u}[.]) -> A(x{o}[.] y{p}[.] z{q}[.]) (File "../verbosity.ka", line 4, characters 0-60:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},y{},z{})
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x{u}[.]) -> A(x{q}[.]) (File "../verbosity.ka", line 5, characters 0-28:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},y{},z{})
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x{q}[.] y{u}[.]) -> A(x{q}[.] y{q}[.]) (File "../verbosity.ka", line 6, characters 0-44:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},y{},z{})
+		Update information about potential double bindings
+
+
 
 	Applying rule A(y{q}[.] z{u}[.]) -> A(y{q}[.] z{q}[.]) (File "../verbosity.ka", line 7, characters 0-44:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},y{},z{})
+		Update information about potential double bindings
+
+
 
 ------------------------------------------------------------
 * There are some non applyable rules

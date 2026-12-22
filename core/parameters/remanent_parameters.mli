@@ -20,6 +20,7 @@ val ext_format : Remanent_parameters_sig.graph_format -> string
 
 val get_parameters :
   ?html_mode:bool ->
+  ?is_a_patch:bool ->
   called_from:Remanent_parameters_sig.called_from ->
   unit ->
   Remanent_parameters_sig.parameters
@@ -334,11 +335,7 @@ val update_call_stack :
   Remanent_parameters_sig.parameters
 
 val get_print_efficiency : Remanent_parameters_sig.parameters -> bool
-
-val set_print_efficiency :
-  Remanent_parameters_sig.parameters ->
-  bool ->
-  Remanent_parameters_sig.parameters
+val get_is_a_patch : Remanent_parameters_sig.parameters -> bool
 
 val open_influence_map_file :
   Remanent_parameters_sig.parameters -> Remanent_parameters_sig.parameters
@@ -371,6 +368,9 @@ val reset_current_phase_title :
   Remanent_parameters_sig.parameters -> unit -> unit
 
 val get_empty_hashtbl_size : Remanent_parameters_sig.parameters -> int
+val get_rules_to_remove : Remanent_parameters_sig.parameters -> int list
+val get_current_chapter : Remanent_parameters_sig.parameters -> string list
+val get_rules_in_working_set : Remanent_parameters_sig.parameters -> int list
 
 val get_open_int_interval_inclusive_symbol :
   Remanent_parameters_sig.parameters -> string

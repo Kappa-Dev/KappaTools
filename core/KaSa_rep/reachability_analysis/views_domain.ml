@@ -11,7 +11,7 @@
    * Copyright 2010,2011,2012,2013,2014,2015,2016 Institut National de Recherche
    * en Informatique et en Automatique.
    * All rights reserved.  This file is distributed
-   * under the terms of the GNU Library General Public License *)
+   * under xthe terms of the GNU Library General Public License *)
 
 (* Before properly achieving separation of concepts. We introduce one
    monolithic domain that collect everything (as in the previous analyzer).*)
@@ -19,18 +19,58 @@
 let domain_name = "View domain"
 let local_trace = false
 
+let print_composite_bdu ?force ~threshold parameters kappa_handler bdu_handler
+    error bdu =
+  if
+    local_trace
+    || (match force with
+       | Some true -> true
+       | _ -> false)
+    || Remanent_parameters.get_trace parameters
+    || Remanent_parameters.get_dump_reachability_analysis_diff parameters
+  then (
+    let error, bdu_handler, list =
+      Ckappa_sig.Views_bdu.parametric_conditions_of_mvbdu ~threshold parameters
+        bdu_handler error bdu
+    in
+    (*---------------------------------------------------------------------*)
+    let error, bdu_handler =
+      List.fold_left
+        (fun (error, bdu_handler) (_list, mvbdu) ->
+          (* TO DO print list. *)
+          Handler.print_guard_mvbdu parameters error kappa_handler bdu_handler
+            mvbdu)
+        (error, bdu_handler) list
+    in
+    error, bdu_handler
+  ) else
+    error, bdu_handler
+
 module Domain = struct
   (* the type of the struct that contains all static information as in the
      previous version of the analysis *)
 
+  let domain_name = domain_name
+
   type static_information = {
     global_static_information: Analyzer_headers.global_static_information;
     domain_static_information: Bdu_static_views.bdu_analysis_static;
-    domain_static_information_pattern:
-      Bdu_static_views.bdu_analysis_static_pattern;
     domain_static_information_covering_class:
       Covering_classes_type.predicate_covering_classes;
+    patch_store_remanent_triple:
+      (Covering_classes_type.cv_id
+      * Covering_classes_type.Dictionary_of_List_sites_or_guard.value
+      * Ckappa_sig.SiteOrGuard_map_and_set.Set.t)
+      list
+      Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
+      option;
   }
+
+  let set_patch_store_remanent_triple patch_store_remanent_triple static =
+    { static with patch_store_remanent_triple }
+
+  let get_patch_store_remanent_triple static =
+    static.patch_store_remanent_triple
 
   (*--------------------------------------------------------------------*)
   (* put here the type of the struct that contains the rest of the
@@ -38,8 +78,11 @@ module Domain = struct
 
   module AgentCV_map_and_set = Covering_classes_type.AgentCV_map_and_set
 
+  type fixpoint_result = Ckappa_sig.Views_bdu.mvbdu AgentCV_map_and_set.Map.t
+
   type local_dynamic_information = {
-    fixpoint_result: Ckappa_sig.Views_bdu.mvbdu AgentCV_map_and_set.Map.t;
+    fixpoint_result: fixpoint_result;
+    fixpoint_result_current_working_set: fixpoint_result option;
     domain_dynamic_information: Bdu_dynamic_views.bdu_analysis_dynamic;
     subviews: unit option;
     ranges:
@@ -67,18 +110,7 @@ module Domain = struct
   let set_domain_static domain static =
     { static with domain_static_information = domain }
 
-  let _get_domain_static static = static.domain_static_information
-
-  let set_domain_static_pattern domain static =
-    { static with domain_static_information_pattern = domain }
-
-  let get_domain_static_pattern static =
-    static.domain_static_information_pattern
-
-  let _get_store_proj_bdu_test_restriction_pattern static =
-    (get_domain_static_pattern static)
-      .Bdu_static_views.store_proj_bdu_test_restriction_pattern
-
+  let get_domain_static static = static.domain_static_information
   let lift f x = f (get_global_static_information x)
   let get_parameter static = lift Analyzer_headers.get_parameter static
   let get_kappa_handler static = lift Analyzer_headers.get_kappa_handler static
@@ -96,10 +128,6 @@ module Domain = struct
     lift Analyzer_headers.get_potential_side_effects static
 
   let get_guard_mvbdus static = lift Analyzer_headers.get_guard_mvbdus static
-
-  let get_restriction_mvbdu static =
-    lift Analyzer_headers.get_restriction_mvbdu static
-
   let get_nsites static = lift Analyzer_headers.get_nsites static
 
   let get_predicate_covering_classes static =
@@ -133,15 +161,15 @@ module Domain = struct
   let set_global_dynamic_information gdynamic dynamic =
     { dynamic with global = gdynamic }
 
-  (** handler *)
+  (** bdu_handler *)
   let get_mvbdu_handler dynamic =
     Analyzer_headers.get_mvbdu_handler (get_global_dynamic_information dynamic)
 
-  let set_mvbdu_handler handler dynamic =
+  let set_mvbdu_handler bdu_handler dynamic =
     {
       dynamic with
       global =
-        Analyzer_headers.set_mvbdu_handler handler
+        Analyzer_headers.set_mvbdu_handler bdu_handler
           (get_global_dynamic_information dynamic);
     }
 
@@ -166,9 +194,28 @@ module Domain = struct
   let get_fixpoint_result dynamic =
     (get_local_dynamic_information dynamic).fixpoint_result
 
+  let get_fixpoint_result_without_working_set_vars parameters error static
+      dynamic =
+    match dynamic.local.fixpoint_result_current_working_set with
+    | Some result -> error, dynamic, result
+    | None ->
+      let bdu_handler = get_mvbdu_handler dynamic in
+      let module AbstractWS =
+        Analyzer_headers.AbstractWSMap (AgentCV_map_and_set) in
+      let error, bdu_handler, result =
+        AbstractWS.abstract_away_working_set_vars parameters error bdu_handler
+          static.global_static_information dynamic.local.fixpoint_result
+      in
+      let dynamic = set_mvbdu_handler bdu_handler dynamic in
+      error, dynamic, result
+
   let set_fixpoint_result result dynamic =
     set_local_dynamic_information
-      { (get_local_dynamic_information dynamic) with fixpoint_result = result }
+      {
+        (get_local_dynamic_information dynamic) with
+        fixpoint_result = result;
+        fixpoint_result_current_working_set = None;
+      }
       dynamic
 
   let get_ranges dynamic = (get_local_dynamic_information dynamic).ranges
@@ -229,13 +276,22 @@ module Domain = struct
     let result_static = get_bdu_analysis_static static in
     result_static.Bdu_static_views.store_proj_bdu_creation_restriction_map
 
-  let get_store_proj_bdu_potential_restriction static =
-    let result_static = get_bdu_analysis_static static in
-    result_static.Bdu_static_views.store_proj_bdu_potential_restriction_map
-
   let get_store_modif_list_restriction_map static =
     let result_static = get_bdu_analysis_static static in
     result_static.Bdu_static_views.store_modif_list_restriction_map
+
+  let get_patch_store_modif_list_restriction_map static =
+    let result_static = get_bdu_analysis_static static in
+    result_static.Bdu_static_views.store_patch_modif_list_restriction_map
+
+  let get_patch_store_proj_bdu_potential_restriction_map static =
+    let result_static = get_bdu_analysis_static static in
+    result_static
+      .Bdu_static_views.store_patch_proj_bdu_potential_restriction_map
+
+  let get_patch_store_proj_bdu_test_restriction static =
+    let result_static = get_bdu_analysis_static static in
+    result_static.Bdu_static_views.store_patch_proj_bdu_test_restriction
 
   let get_site_to_renamed_site_list static =
     let result_static = get_bdu_analysis_static static in
@@ -315,7 +371,8 @@ module Domain = struct
   (**************************************************************************)
   (** [scan_rule_set static] *)
 
-  let scan_rule_set_static static dynamic error =
+  let scan_rule_set_static ?start ?start_cv ~(modified_agents : 'a * bool)
+      ~patch_store_remanent_triple static dynamic error =
     let parameters = get_parameter static in
     let kappa_handler = get_kappa_handler static in
     let compiled = get_compil static in
@@ -324,26 +381,18 @@ module Domain = struct
     let log_info = get_log_info dynamic in
     let remanent_triple = get_remanent_triple static in
     let guard_mvbdus = get_guard_mvbdus static in
-    let restriction_bdu = get_restriction_mvbdu static in
     let error, (handler_bdu, log_info, result) =
-      Bdu_static_views.scan_rule_set parameters log_info handler_bdu error
+      Bdu_static_views.scan_rule_set ?start ?start_cv ~modified_agents
+        ~patch_store_remanent_triple parameters log_info handler_bdu error
         kappa_handler compiled potential_side_effects remanent_triple
-        guard_mvbdus restriction_bdu
+        guard_mvbdus (get_domain_static static)
     in
     let dynamic = set_log_info log_info dynamic in
     let dynamic = set_mvbdu_handler handler_bdu dynamic in
     let static = set_domain_static result static in
-    (*-----------------------------------------------------------------------*)
-    (*pattern*)
-    (*-----------------------------------------------------------------------*)
-    let error, result =
-      Bdu_static_views.scan_rule_set_pattern parameters error remanent_triple
-        compiled
-    in
-    let static = set_domain_static_pattern result static in
     error, static, dynamic
 
-  let scan_rule_set_dynamic static dynamic error =
+  let scan_rule_set_dynamic ?start static dynamic error =
     let parameters = get_parameter static in
     let compiled = get_compil static in
     let kappa_handler = get_kappa_handler static in
@@ -354,8 +403,8 @@ module Domain = struct
     let potential_side_effects = get_potential_side_effects static in
     let log_info = get_log_info dynamic in
     let error, (handler_bdu, log_info, store_result) =
-      Bdu_dynamic_views.scan_rule_set_dynamic parameters log_info error compiled
-        kappa_handler handler_bdu store_test_modif_map covering_classes
+      Bdu_dynamic_views.scan_rule_set_dynamic ?start parameters log_info error
+        compiled kappa_handler handler_bdu store_test_modif_map covering_classes
         covering_classes_id potential_side_effects
     in
     let dynamic = set_log_info log_info dynamic in
@@ -365,57 +414,119 @@ module Domain = struct
 
   (**************************************************************************)
 
-  let initialize static dynamic error =
+  (* We do not allow to add new covering classes, during incremental analysis.  *)
+  (* We leave it as future works. *)
+  (* This is sound, but it may lead less precise analysis result. *)
+  let initialize ?patch ~modified_agents static dynamic error =
     let parameters = Analyzer_headers.get_parameter static in
     let log_info = Analyzer_headers.get_log_info dynamic in
     let error, log_info =
       StoryProfiling.StoryStats.add_event parameters error
         (StoryProfiling.Domain_initialization domain_name) None log_info
     in
-    let compil = Analyzer_headers.get_cc_code static in
-    let handler_kappa = Analyzer_headers.get_kappa_handler static in
     let dynamic = Analyzer_headers.set_log_info log_info dynamic in
-    let error, init_bdu_analysis_static =
-      Bdu_static_views.init_bdu_analysis_static parameters error
-    in
-    let init_bdu_analysis_static_pattern =
-      Bdu_static_views.init_bdu_analysis_static_pattern
-    in
-    let error, init_covering_class =
-      Covering_classes_main.scan_predicate_covering_classes parameters error
-        handler_kappa compil
-    in
-    let init_global_static =
-      {
-        global_static_information = static;
-        domain_static_information = init_bdu_analysis_static;
-        domain_static_information_pattern = init_bdu_analysis_static_pattern;
-        domain_static_information_covering_class = init_covering_class;
-      }
-    in
-    let init_fixpoint = AgentCV_map_and_set.Map.empty in
-    let init_bdu_analysis_dynamic =
-      Bdu_dynamic_views.init_bdu_analysis_dynamic
-    in
-    let init_global_dynamic =
-      {
-        global = dynamic;
-        local =
+    let ( error,
+          init_global_static,
+          init_global_dynamic,
+          start,
+          start_cv,
+          modified_agents,
+          patch_store_remanent_triple ) =
+      match patch with
+      | None ->
+        let compil = Analyzer_headers.get_cc_code static in
+        let handler_kappa = Analyzer_headers.get_kappa_handler static in
+        let error, init_bdu_analysis_static =
+          Bdu_static_views.init_bdu_analysis_static parameters error
+        in
+        let ( error,
+              init_covering_class,
+              modified_agents,
+              _start_cv,
+              patch_store_remanent_triple ) =
+          Covering_classes_main.scan_predicate_covering_classes ~modified_agents
+            parameters error handler_kappa compil
+        in
+        let init_global_static =
           {
-            fixpoint_result = init_fixpoint;
-            domain_dynamic_information = init_bdu_analysis_dynamic;
-            subviews = None;
-            ranges = None;
-            separating_edges = None;
-            transition_system_length = None;
-          };
-      }
+            global_static_information = static;
+            domain_static_information = init_bdu_analysis_static;
+            domain_static_information_covering_class = init_covering_class;
+            patch_store_remanent_triple = None;
+          }
+        in
+        let init_fixpoint = AgentCV_map_and_set.Map.empty in
+        let init_bdu_analysis_dynamic =
+          Bdu_dynamic_views.init_bdu_analysis_dynamic
+        in
+        let init_global_dynamic =
+          {
+            global = dynamic;
+            local =
+              {
+                fixpoint_result = init_fixpoint;
+                fixpoint_result_current_working_set = None;
+                domain_dynamic_information = init_bdu_analysis_dynamic;
+                subviews = None;
+                ranges = None;
+                separating_edges = None;
+                transition_system_length = None;
+              };
+          }
+        in
+        ( error,
+          init_global_static,
+          init_global_dynamic,
+          None,
+          None,
+          modified_agents,
+          patch_store_remanent_triple )
+      | Some (static', local, new_elts) ->
+        let patch =
+          static'.domain_static_information_covering_class, new_elts
+        in
+        let compil = Analyzer_headers.get_cc_code static in
+        let handler_kappa = Analyzer_headers.get_kappa_handler static in
+        let ( error,
+              domain_static_information_covering_class,
+              modified_agents,
+              start_cv,
+              patch_store_remanent_triple ) =
+          Covering_classes_main.scan_predicate_covering_classes ~patch
+            ~modified_agents parameters error handler_kappa compil
+        in
+
+        ( error,
+          {
+            static' with
+            global_static_information = static;
+            domain_static_information =
+              Bdu_static_views.reset static'.domain_static_information;
+            domain_static_information_covering_class;
+          },
+          { global = dynamic; local },
+          Some new_elts,
+          start_cv,
+          modified_agents,
+          patch_store_remanent_triple )
     in
     let error, init_static, init_dynamic =
-      scan_rule_set_static init_global_static init_global_dynamic error
+      let start =
+        match start with
+        | None -> None
+        | Some a -> Some a.Diff.next_rule
+      in
+      let (modified_agents
+            : bool
+              Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
+              * bool) =
+        modified_agents
+      in
+      scan_rule_set_static ?start ~patch_store_remanent_triple ?start_cv
+        ~modified_agents init_global_static init_global_dynamic error
     in
     let error, static, dynamic =
-      scan_rule_set_dynamic init_static init_dynamic error
+      scan_rule_set_dynamic ?start init_static init_dynamic error
     in
     let log_info = get_log_info dynamic in
     let error, log_info =
@@ -423,7 +534,10 @@ module Domain = struct
         (StoryProfiling.Domain_initialization domain_name) None log_info
     in
     let dynamic = set_log_info log_info dynamic in
-    error, static, dynamic, []
+    let static =
+      set_patch_store_remanent_triple (Some patch_store_remanent_triple) static
+    in
+    error, static, dynamic, modified_agents, []
 
   let add_wake_up_common parameters error rule_id (agent_type, cv_id)
       store_list_of_site_type_in_covering_classes wake_up =
@@ -445,17 +559,19 @@ module Domain = struct
     in
     error, wake_up
 
-  let complete_wake_up_relation static error wake_up =
+  let complete_wake_up_relation ?patch static error wake_up =
+    let _ = patch in
     let parameters = get_parameter static in
     let store_list_of_site_type_in_covering_classes =
+      (* TO DO *)
       get_list_of_site_type_in_covering_classes static
     in
     let store_modif_list_restriction_map =
-      get_store_modif_list_restriction_map static
+      get_patch_store_modif_list_restriction_map static
     in
     let error, wake_up =
       Covering_classes_type.AgentsRuleCV_map_and_set.Map.fold
-        (fun (_, agent_type, rule_id, cv_id) _ (error, wake_up) ->
+        (fun (_agent_id, agent_type, rule_id, cv_id) _ (error, wake_up) ->
           let error, wake_up =
             add_wake_up_common parameters error rule_id (agent_type, cv_id)
               store_list_of_site_type_in_covering_classes wake_up
@@ -464,7 +580,7 @@ module Domain = struct
         store_modif_list_restriction_map (error, wake_up)
     in
     let store_proj_bdu_potential_restriction_map =
-      get_store_proj_bdu_potential_restriction static
+      get_patch_store_proj_bdu_potential_restriction_map static
     in
     let error, wake_up =
       Ckappa_sig.Rule_setmap.Map.fold
@@ -480,7 +596,7 @@ module Domain = struct
         store_proj_bdu_potential_restriction_map (error, wake_up)
     in
     let store_proj_bdu_test_restriction =
-      get_store_proj_bdu_test_restriction static
+      get_patch_store_proj_bdu_test_restriction static
     in
     let error, wake_up =
       Ckappa_sig.Rule_setmap.Map.fold
@@ -500,7 +616,7 @@ module Domain = struct
   (**************************************************************************)
   (**get type bdu_analysis_dynamic*)
 
-  let get_store_covering_classes_modification_update_full dynamic error =
+  let _get_store_covering_classes_modification_update_full dynamic error =
     let result = get_domain_dynamic_information dynamic in
     error, result.Bdu_dynamic_views.store_update
 
@@ -630,7 +746,7 @@ module Domain = struct
 
   (**************************************************************************)
 
-  let discover_a_modify_sites parameters error covering_classes_modified_map
+  let _discover_a_modify_sites parameters error covering_classes_modified_map
       store_list_of_site_type_in_covering_classes modified_sites =
     (*in a covering classes of modified site, return the list of list*)
     Covering_classes_type.AgentCV_map_and_set.Map.fold
@@ -651,13 +767,33 @@ module Domain = struct
           (error, modified_sites) list_of_site_type)
       covering_classes_modified_map (error, modified_sites)
 
-  let updates_list2event_list ?title:(_title = "") static dynamic error
-      event_list =
+  let discover_a_modify_sites parameters error
+      store_list_of_site_type_in_covering_classes modified_sites list =
+    (*in a covering classes of modified site, return the list of list*)
+    List.fold_left
+      (fun (error, modified_sites) (agent_type, cv_id) ->
+        let error, list_of_site_type =
+          match
+            Covering_classes_type.AgentCV_map_and_set.Map
+            .find_option_without_logs parameters error (agent_type, cv_id)
+              store_list_of_site_type_in_covering_classes
+          with
+          | error, None -> error, []
+          | error, Some l -> error, Ckappa_sig.to_site_list l
+        in
+        List.fold_left
+          (fun (error, modified_sites) site ->
+            Communication.add_site parameters error agent_type site
+              modified_sites)
+          (error, modified_sites) list_of_site_type)
+      (error, modified_sites) list
+
+  let updates_list2event_list ?title:(_title = "") static _dynamic error
+      event_list sitelist =
     let parameters = get_parameter static in
+
     (*a covering classses that contains modified sites*)
-    let error, store_covering_classes_modification_update_full =
-      get_store_covering_classes_modification_update_full dynamic error
-    in
+
     (*a list of site_type in a covering classes*)
     let store_list_of_site_type_in_covering_classes =
       get_list_of_site_type_in_covering_classes static
@@ -667,9 +803,9 @@ module Domain = struct
     in
     let error, modified_sites =
       discover_a_modify_sites parameters error
-        store_covering_classes_modification_update_full
-        store_list_of_site_type_in_covering_classes modified_sites
+        store_list_of_site_type_in_covering_classes modified_sites sitelist
     in
+
     let error, event_list =
       Communication.fold_sites parameters error
         (fun _ error s _ event_list ->
@@ -680,12 +816,14 @@ module Domain = struct
 
   (***************************************************************)
 
-  let rename_bdu_to_original_names parameters error handler bdu map2 nsites =
-    let error, handler, mvbdu_var_list =
-      Ckappa_sig.Views_bdu.variables_list_of_mvbdu parameters handler error bdu
+  let rename_bdu_to_original_names parameters error bdu_handler bdu map2 nsites
+      =
+    let error, bdu_handler, mvbdu_var_list =
+      Ckappa_sig.Views_bdu.variables_list_of_mvbdu parameters bdu_handler error
+        bdu
     in
-    let error, handler, mvbdu_var_list =
-      Ckappa_sig.Views_bdu.extensional_of_variables_list parameters handler
+    let error, bdu_handler, mvbdu_var_list =
+      Ckappa_sig.Views_bdu.extensional_of_variables_list parameters bdu_handler
         error mvbdu_var_list
     in
     let error, renaming_list =
@@ -693,6 +831,8 @@ module Domain = struct
         (fun (error, renaming_list) var ->
           match Ckappa_sig.site_or_guard_p_of_mvbdu_var var nsites with
           | Ckappa_sig.Guard_p _ -> error, (var, var) :: renaming_list
+          | Ckappa_sig.Site x when Ckappa_sig.dummy_site_name = x ->
+            error, (var, var) :: renaming_list
           | Ckappa_sig.Site _ ->
             let error, renamed =
               Ckappa_sig.Mvbdu_var_nearly_Inf_Int_storage_Imperatif.get
@@ -706,23 +846,26 @@ module Domain = struct
         (error, []) mvbdu_var_list
     in
     (* rename bdu to old index *)
-    let error, handler, renaming_list =
-      Ckappa_sig.Views_bdu.build_renaming_list parameters handler error
+    let error, bdu_handler, renaming_list =
+      Ckappa_sig.Views_bdu.build_renaming_list parameters bdu_handler error
         renaming_list
     in
-    let error, handler, bdu_guard_renamed =
-      Ckappa_sig.Views_bdu.mvbdu_rename parameters handler error bdu
+    let error, bdu_handler, bdu_guard_renamed =
+      Ckappa_sig.Views_bdu.mvbdu_rename parameters bdu_handler error bdu
         renaming_list
     in
-    error, handler, bdu_guard_renamed
+    error, bdu_handler, bdu_guard_renamed
 
   let dump_view_diff static dynamic error (agent_type, cv_id) bdu_old bdu_union
-      restriction_bdu =
+      =
     let parameters = get_parameter static in
     let kappa_handler = get_kappa_handler static in
     let site_correspondence = get_site_correspondence_array static in
     let nsites = get_nsites static in
     let bdu_handler = get_mvbdu_handler dynamic in
+    let error, bdu_handler, bdu_true =
+      Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
+    in
     if
       local_trace
       || Remanent_parameters.get_dump_reachability_analysis_diff parameters
@@ -748,19 +891,6 @@ module Domain = struct
       in
       (*-------------------------------------------------------------------*)
       let log = Remanent_parameters.get_logger parameters in
-      let error, dynamic =
-        if local_trace || Remanent_parameters.get_trace parameters then (
-          let () = Loggers.fprintf log "%sINTENSIONAL DESCRIPTION:" prefix in
-          let () = Loggers.print_newline log in
-          (*print bdu different: this will print in a format of bdu*)
-          let () = Ckappa_sig.Views_bdu.print parameters bdu_diff in
-          (*print a list of relations: this will print in a format readable*)
-          let () = Loggers.fprintf log "%sEXTENSIONAL DESCRIPTION:" prefix in
-          let () = Loggers.print_newline log in
-          error, dynamic
-        ) else
-          error, dynamic
-      in
       (*rename bdu to the original indexes*)
       let error, bdu_handler, bdu_diff =
         rename_bdu_to_original_names parameters error bdu_handler bdu_diff map2
@@ -805,10 +935,7 @@ module Domain = struct
             in
             (*-----------------------------------------------------------*)
             let () = if bool then Loggers.fprintf log ")" in
-            let error, bdu_handler, is_true =
-              Ckappa_sig.mvbdu_is_true_for_guards parameters bdu_handler error
-                bdu restriction_bdu
-            in
+            let is_true = Ckappa_sig.Views_bdu.equal bdu bdu_true in
             let error, bdu_handler =
               if not is_true then (
                 let () =
@@ -816,8 +943,8 @@ module Domain = struct
                     (Remanent_parameters.get_logger parameters)
                     " => "
                 in
-                Handler.print_guard_mvbdu parameters error kappa_handler
-                  bdu_handler bdu
+                print_composite_bdu ~threshold parameters kappa_handler
+                  bdu_handler error bdu
               ) else
                 error, bdu_handler
             in
@@ -851,17 +978,16 @@ module Domain = struct
       | error, None -> error, bdu_false
       | error, Some bdu -> error, bdu
     in
-    let handler = get_mvbdu_handler dynamic in
-    let restriction_bdu = get_restriction_mvbdu static in
-    let error, handler, bdu_union =
-      Ckappa_sig.mvbdu_or_for_guards parameters handler error bdu_old bdu
-        restriction_bdu
+    let bdu_handler = get_mvbdu_handler dynamic in
+    let error, bdu_handler, bdu_union =
+      Ckappa_sig.Views_bdu.mvbdu_or parameters bdu_handler error bdu_old bdu
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
     let updates_list = [] in
     (*-----------------------------------------------------------*)
-    let error, dynamic, _title, is_new_views, _updates_list =
-      if Ckappa_sig.Views_bdu.equal bdu_old bdu_union then
+    let error, dynamic, _title, is_new_views, updates_list =
+      let are_equal = Ckappa_sig.Views_bdu.equal bdu_old bdu_union in
+      let dynamic = set_mvbdu_handler bdu_handler dynamic in
+      if are_equal then
         error, dynamic, title, false, updates_list
       else (
         (*print different views*)
@@ -886,7 +1012,7 @@ module Domain = struct
         in
         let error, dynamic =
           dump_view_diff static dynamic error (agent_type, cv_id) bdu_old
-            bdu_union restriction_bdu
+            bdu_union
         in
         let error, store =
           Covering_classes_type.AgentCV_map_and_set.Map.add_or_overwrite
@@ -901,7 +1027,7 @@ module Domain = struct
     if is_new_views then (
       (*print*)
       let error, event_list =
-        updates_list2event_list static dynamic error event_list
+        updates_list2event_list static dynamic error event_list updates_list
       in
       error, dynamic, event_list
     ) else
@@ -916,24 +1042,26 @@ module Domain = struct
         * (Ckappa_sig.c_state option * Ckappa_sig.c_state option))
         list) =
     let parameters = get_parameter static in
-    let handler = get_mvbdu_handler dynamic in
-    let error, handler, bdu_result =
-      Ckappa_sig.Views_bdu.mvbdu_of_range_list parameters handler error
+    let bdu_handler = get_mvbdu_handler dynamic in
+    let error, bdu_handler, bdu_result =
+      Ckappa_sig.Views_bdu.mvbdu_of_range_list parameters bdu_handler error
         pair_list
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
+    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, bdu_result
 
   (**************************************************************************)
-  let build_init_guard_bdu parameters error handler guard static =
-    let restriction_bdu = get_restriction_mvbdu static in
+  let build_init_guard_bdu parameters error bdu_handler guard static =
     let nsites = get_nsites static in
-    Ckappa_sig.guard_to_bdu_opt parameters error handler guard restriction_bdu
-      nsites
+    Ckappa_sig.guard_to_bdu_opt parameters error bdu_handler guard nsites
 
-  let build_init_restriction static dynamic error init_state =
+  let build_init_restriction ~new_init static dynamic error init_state =
     let parameters = get_parameter static in
-    let store_remanent_triple = get_remanent_triple static in
+    let store_remanent_triple =
+      match new_init, get_patch_store_remanent_triple static with
+      | true, _ | _, None -> get_remanent_triple static
+      | _, Some a -> a
+    in
     let error, (dynamic, event_list) =
       Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
         error
@@ -972,16 +1100,16 @@ module Domain = struct
                       let error, dynamic, bdu_init =
                         bdu_build static dynamic error pair_list
                       in
-                      let handler = get_mvbdu_handler dynamic in
-                      let error, handler, guard_bdu =
-                        build_init_guard_bdu parameters error handler
+                      let bdu_handler = get_mvbdu_handler dynamic in
+                      let error, bdu_handler, guard_bdu =
+                        build_init_guard_bdu parameters error bdu_handler
                           init_state.Cckappa_sig.e_init_guard static
                       in
-                      let error, handler, bdu_init_with_guard =
-                        Ckappa_sig.mvbdu_and_for_guards parameters handler error
-                          guard_bdu bdu_init
+                      let error, bdu_handler, bdu_init_with_guard =
+                        Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler
+                          error guard_bdu bdu_init
                       in
-                      let dynamic = set_mvbdu_handler handler dynamic in
+                      let dynamic = set_mvbdu_handler bdu_handler dynamic in
                       (*----------------------------------------------------*)
                       let error, dynamic, event_list =
                         add_link ~title:"Views in initial state:" error static
@@ -995,17 +1123,21 @@ module Domain = struct
                 error, (dynamic, event_list)
               | error, None -> error, (dynamic, event_list)
             in
+
             error, (dynamic, event_list))
         init_state.Cckappa_sig.e_init_c_mixture.Cckappa_sig.views (dynamic, [])
     in
+
     error, dynamic, event_list
 
   (**************************************************************)
   (**add initial state of kappa*)
 
-  let add_initial_state static dynamic error init_state =
+  let add_initial_state ~new_init ?patch ?modified_agents static dynamic error
+      init_state =
+    let _ = modified_agents, patch in
     let error, dynamic, event_list =
-      build_init_restriction static dynamic error init_state
+      build_init_restriction ~new_init static dynamic error init_state
     in
     error, dynamic, event_list
 
@@ -1015,7 +1147,7 @@ module Domain = struct
     False of Exception.exceptions_caught_and_uncaught * dynamic_information
 
   (****************************************************************)
-  let project_bdu_keep_only_guard_parameters parameters error handler bdu
+  let project_bdu_keep_only_guard_parameters parameters error bdu_handler bdu
       nr_guard_parameters nsites =
     let guard_parameter_list =
       List.map
@@ -1023,15 +1155,15 @@ module Domain = struct
         (Ckappa_sig.get_list_of_guard_parameters nr_guard_parameters)
     in
     (*project bdu to keep only the guard parameters*)
-    let error, handler, renamed_list =
-      Ckappa_sig.Views_bdu.build_variables_list parameters handler error
+    let error, bdu_handler, renamed_list =
+      Ckappa_sig.Views_bdu.build_variables_list parameters bdu_handler error
         guard_parameter_list
     in
-    let error, handler, bdu_proj_guard =
-      Ckappa_sig.Views_bdu.mvbdu_project_keep_only parameters handler error bdu
-        renamed_list
+    let error, bdu_handler, bdu_proj_guard =
+      Ckappa_sig.Views_bdu.mvbdu_project_keep_only parameters bdu_handler error
+        bdu renamed_list
     in
-    error, handler, bdu_proj_guard
+    error, bdu_handler, bdu_proj_guard
 
   (*compute condition of bdu whether or not it is enable by doing the
     intersection of bdu_test and bdu_X. Then restrict to only the guard parameters
@@ -1062,13 +1194,14 @@ module Domain = struct
           in
           (*----------------------------------------------------------------*)
           (*bdu intersection*)
-          let handler = get_mvbdu_handler dynamic in
-          let error, handler, bdu_inter =
-            Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu_test
+          let bdu_handler = get_mvbdu_handler dynamic in
+          let error, bdu_handler, bdu_inter =
+            Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error bdu_test
               bdu_X
           in
-          let dynamic = set_mvbdu_handler handler dynamic in
-          if Ckappa_sig.Views_bdu.equal bdu_inter bdu_false then
+          let dynamic = set_mvbdu_handler bdu_handler dynamic in
+          let are_equal = Ckappa_sig.Views_bdu.equal bdu_inter bdu_false in
+          if are_equal then
             raise (False (error, dynamic))
           else (
             let error, map =
@@ -1076,16 +1209,16 @@ module Domain = struct
                 error (agent_id, cv_id) bdu_inter map
             in
             (*project the resulting bdu to keep only the guard_parameters*)
-            let error, handler, bdu_proj_guard =
-              project_bdu_keep_only_guard_parameters parameters error handler
-                bdu_inter nr_guard_parameters nsites
+            let error, bdu_handler, bdu_proj_guard =
+              project_bdu_keep_only_guard_parameters parameters error
+                bdu_handler bdu_inter nr_guard_parameters nsites
             in
             (* intersect result with the current guard bdu*)
-            let error, handler, result_bdu_guard =
-              Ckappa_sig.mvbdu_and_for_guards parameters handler error
+            let error, bdu_handler, result_bdu_guard =
+              Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
                 result_bdu_guard bdu_proj_guard
             in
-            let dynamic = set_mvbdu_handler handler dynamic in
+            let dynamic = set_mvbdu_handler bdu_handler dynamic in
             error, dynamic, map, result_bdu_guard
           ))
         proj_bdu_test_restriction
@@ -1128,9 +1261,13 @@ module Domain = struct
 
   (*****************************************************************)
 
-  let step_list_empty dynamic parameters error agent_id agent_type site_name
-      cv_list fixpoint_result proj_bdu_test_restriction bdu_false bdu_true
-      site_correspondence =
+  let step_list_empty parameters error agent_id agent_type site_name cv_list
+      static dynamic fixpoint_result proj_bdu_test_restriction bdu_false
+      bdu_true site_correspondence =
+    let kappa_handler = Analyzer_headers.get_kappa_handler static in
+    let threshold =
+      Ckappa_sig.int_of_site_name (Handler.get_nsites kappa_handler)
+    in
     (*------------------------------------------------------------*)
     let error, dynamic, bdu =
       List.fold_left
@@ -1142,6 +1279,7 @@ module Domain = struct
           let error, new_site_name =
             get_new_site_name parameters error site_name map1
           in
+
           (*--------------------------------------------------------------*)
           (* fetch the bdu for the agent type and the cv_id in
              the current state of the iteration *)
@@ -1154,6 +1292,7 @@ module Domain = struct
             | error, None -> error, bdu_false
             | error, Some bdu -> error, bdu
           in
+          let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
           (*get bdu test*)
           let error, bdu_test =
             match
@@ -1165,63 +1304,94 @@ module Domain = struct
             | Some bdu -> error, bdu
           in
           (*Bdu_X and Bdu_test*)
-          let handler = Analyzer_headers.get_mvbdu_handler dynamic in
-          let error, handler, bdu_test_X =
-            Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu_X
+          let error, bdu_handler, bdu_test_X =
+            Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error bdu_X
               bdu_test
           in
           (* compute the projection over new_site_name *)
-          let error, handler, singleton =
-            Ckappa_sig.Views_bdu.build_variables_list parameters handler error
-              [ new_site_name ]
+          let error, bdu_handler, singleton =
+            Ckappa_sig.Views_bdu.build_variables_list parameters bdu_handler
+              error [ new_site_name ]
           in
-          let error, handler, bdu_proj =
-            Ckappa_sig.Views_bdu.mvbdu_project_keep_only parameters handler
-              error bdu_test_X singleton
+          let error, bdu_handler, bdu_proj =
+            Ckappa_sig.Views_bdu.mvbdu_project_keep_only_with_threshold
+              parameters bdu_handler error ~threshold bdu_test_X singleton
           in
           (* rename new_site_name into 1 *)
-          let error, handler, new_site_name_1 =
-            Ckappa_sig.Views_bdu.build_renaming_list parameters handler error
+          let error, bdu_handler, new_site_name_1 =
+            Ckappa_sig.Views_bdu.build_renaming_list parameters bdu_handler
+              error
               [ new_site_name, Ckappa_sig.mvbdu_var_of_site site_name ]
           in
-          let error, handler, bdu_renamed =
-            Ckappa_sig.Views_bdu.mvbdu_rename parameters handler error bdu_proj
-              new_site_name_1
+          let error, bdu_handler, bdu_renamed =
+            Ckappa_sig.Views_bdu.mvbdu_rename parameters bdu_handler error
+              bdu_proj new_site_name_1
           in
           (* conjunction between bdu and bdu'*)
-          let error, handler, bdu =
-            Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu
+          let error, bdu_handler, bdu =
+            Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error bdu
               bdu_renamed
           in
-          let dynamic = Analyzer_headers.set_mvbdu_handler handler dynamic in
+          let dynamic =
+            Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
+          in
+          let dynamic =
+            Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
+          in
           error, dynamic, bdu)
         (error, dynamic, bdu_true) cv_list
     in
     (*---------------------------------------------------------------------*)
-    let handler = Analyzer_headers.get_mvbdu_handler dynamic in
-    let error, handler, list =
-      Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters handler error bdu
+    let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+    (*let error, bdu_handler, list =
+        Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters bdu_handler error bdu
+      in*)
+    let error, bdu_handler, list =
+      Ckappa_sig.Views_bdu.parametric_conditions_of_mvbdu ~threshold parameters
+        bdu_handler error bdu
     in
-    let dynamic = Analyzer_headers.set_mvbdu_handler handler dynamic in
     (*---------------------------------------------------------------------*)
-    let error, state_list =
+    let error, (bdu_handler, state_list) =
       List.fold_left
-        (fun (error, output) list ->
+        (fun (error, (bdu_handler, output)) list ->
           match list with
-          | [ (_, state) ] ->
+          | [ (_x, state) ], mvbdu ->
             (* the site name is fictitious, do not take it *)
-            error, state :: output
+            (* TO DO *)
+            (* let pair_list =
+                   [ x, state]
+                 in
+                 let error, bdu_handler, mvbdu_case =
+                    Ckappa_sig.Views_bdu.mvbdu_of_association_list parameters bdu_handler error
+                   pair_list
+                 in
+                 let error, bdu_handler, mvbdu_case =
+                   Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error bdu mvbdu_case
+                 in
+                  let error, bdu_handler, singleton =
+                 Ckappa_sig.Views_bdu.build_variables_list parameters bdu_handler
+                   error [ x ]
+               in
+                    let error, bdu_handler, bdu_proj =
+                 Ckappa_sig.Views_bdu.mvbdu_project_abstract_away parameters bdu_handler
+                   error mvbdu_case singleton
+               in
+                   (* ne garder que les conditions sur les parametres *) *)
+            error, (bdu_handler, (state, mvbdu) :: output)
           | _ ->
             Exception.warn parameters error __POS__ ~message:"state is empty"
-              Exit output)
-        (error, []) list
+              Exit (bdu_handler, output))
+        (error, (bdu_handler, []))
+        list
     in
+    let dynamic = Analyzer_headers.set_mvbdu_handler bdu_handler dynamic in
+
     error, dynamic, Usual_domains.Val (List.rev state_list)
 
   (**************************************************************************)
   (*empty case of step list*)
 
-  let precondition_empty_step_list parameters error dynamic rule_id path
+  let precondition_empty_step_list parameters error static dynamic rule_id path
       store_agent_name bdu_false bdu_true store_covering_classes_id
       site_correspondence fixpoint_result proj_bdu_test_restriction =
     let error, agent_type =
@@ -1264,12 +1434,14 @@ module Domain = struct
     in
     (*---------------------------------------------------------------------*)
     let error, dynamic, new_answer =
-      step_list_empty dynamic parameters error path.Communication.agent_id
-        agent_type path.Communication.site cv_list fixpoint_result
+      step_list_empty parameters error path.Communication.agent_id agent_type
+        path.Communication.site cv_list static dynamic fixpoint_result
         proj_bdu_test_restriction bdu_false bdu_true
         (*store_new_index_pair_map*)
         site_correspondence
     in
+    let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+    let dynamic = Analyzer_headers.set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, new_answer
 
   (***************************************************************)
@@ -1418,6 +1590,9 @@ module Domain = struct
     let error, (agent_type', site_out, site_in, agent_type_in) =
       get_tuple_pattern error path agent_type
     in
+    let threshold =
+      Ckappa_sig.int_of_site_name (Handler.get_nsites kappa_handler)
+    in
     (*get the site path*)
     let site_path = path.Communication.site in
     (*get the information of state of the last agent
@@ -1492,67 +1667,73 @@ module Domain = struct
                   | error, None -> error, bdu_false
                   | error, Some bdu -> error, bdu
                 in
-                let handler = Analyzer_headers.get_mvbdu_handler dynamic in
+                let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
                 let error, new_site_name_z =
                   get_new_site_name parameters error site_path map1
                 in
-                let error, handler, singleton =
-                  Ckappa_sig.Views_bdu.build_variables_list parameters handler
-                    error [ new_site_name_z ]
+                let error, bdu_handler, singleton =
+                  Ckappa_sig.Views_bdu.build_variables_list parameters
+                    bdu_handler error [ new_site_name_z ]
                 in
-                let error, handler, new_bdu =
+                let error, bdu_handler, new_bdu =
                   if b then (
                     (*site y is in CV, *)
                     let error, new_site_name_y =
                       get_new_site_name parameters error site_in map1
                     in
-                    let error, handler, mvbdu_B_y =
+                    let error, bdu_handler, mvbdu_B_y =
                       Ckappa_sig.Views_bdu
                       .mvbdu_of_reverse_sorted_association_list parameters
-                        handler error
+                        bdu_handler error
                         [ new_site_name_y, state ]
                     in
-                    Ckappa_sig.mvbdu_and_for_guards parameters handler error
+                    Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
                       bdu_X mvbdu_B_y
                   ) else
-                    error, handler, bdu_X
+                    error, bdu_handler, bdu_X
                 in
-                let error, handler, bdu_proj =
-                  Ckappa_sig.Views_bdu.mvbdu_project_keep_only parameters
-                    handler error new_bdu singleton
+                let error, bdu_handler, bdu_proj =
+                  Ckappa_sig.Views_bdu.mvbdu_project_keep_only_with_threshold
+                    ~threshold parameters bdu_handler error new_bdu singleton
                 in
-                let error, handler, new_site_name_1 =
-                  Ckappa_sig.Views_bdu.build_renaming_list parameters handler
-                    error
+                let error, bdu_handler, new_site_name_1 =
+                  Ckappa_sig.Views_bdu.build_renaming_list parameters
+                    bdu_handler error
                     [ new_site_name_z, Ckappa_sig.mvbdu_var_of_site site_path ]
                 in
-                let error, handler, bdu_renamed =
-                  Ckappa_sig.Views_bdu.mvbdu_rename parameters handler error
+                let error, bdu_handler, bdu_renamed =
+                  Ckappa_sig.Views_bdu.mvbdu_rename parameters bdu_handler error
                     bdu_proj new_site_name_1
                 in
-                let error, handler, bdu =
-                  Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu
-                    bdu_renamed
+                let error, bdu_handler, bdu =
+                  Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
+                    bdu bdu_renamed
                 in
                 let dynamic =
-                  Analyzer_headers.set_mvbdu_handler handler dynamic
+                  Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
                 in
                 error, dynamic, bdu)
               (error, dynamic, bdu_true) cv_list
           in
-          let handler = Analyzer_headers.get_mvbdu_handler dynamic in
-          let error, handler, list =
-            Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters handler error
-              bdu
+          let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+          let error, bdu_handler, list =
+            Ckappa_sig.Views_bdu.parametric_conditions_of_mvbdu ~threshold
+              parameters bdu_handler error bdu
           in
-          let dynamic = Analyzer_headers.set_mvbdu_handler handler dynamic in
-          let error, state_list =
+          let error, (bdu_handler, state_list) =
             List.fold_left
-              (fun (error, output) list ->
+              (fun (error, (handler, output)) list ->
                 match list with
-                | [ (_, state) ] -> error, state :: output
-                | _ -> Exception.warn parameters error __POS__ Exit output)
-              (error, []) list
+                | [ (_, state) ], mvbdu ->
+                  (* TO DO *)
+                  error, (handler, (state, mvbdu) :: output)
+                | _ ->
+                  Exception.warn parameters error __POS__ Exit (handler, output))
+              (error, (bdu_handler, []))
+              list
+          in
+          let dynamic =
+            Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
           in
           error, (dynamic, Usual_domains.Val (List.rev state_list))
       in
@@ -1835,6 +2016,7 @@ module Domain = struct
         (fun
           parameters
           error
+          static
           dynamic
           (current_path : Communication.path)
           former_answer
@@ -1876,16 +2058,21 @@ module Domain = struct
                   scan_bot ~also_scan_top:false __POS__ parameters error
                     new_answer " while navigating"
                 in
-                let update_answer =
-                  Usual_domains.glb_list new_answer former_answer
+                let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+                let error, bdu_handler, update_answer =
+                  Usual_domains.glb_list_with_and Ckappa_sig.Views_bdu.mvbdu_and
+                    parameters bdu_handler error new_answer former_answer
+                in
+                let dynamic =
+                  Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
                 in
                 error, dynamic, update_answer
               (*--------------------------------------------------*)
               (*empty relative_adress*)
               | [] ->
                 let error, dynamic, new_answer =
-                  precondition_empty_step_list parameters error dynamic rule_id
-                    path store_agent_name bdu_false bdu_true
+                  precondition_empty_step_list parameters error static dynamic
+                    rule_id path store_agent_name bdu_false bdu_true
                     store_covering_classes_id site_correspondence_map
                     fixpoint_result proj_bdu_test_restriction
                 in
@@ -1894,16 +2081,26 @@ module Domain = struct
                     new_answer " while navigating (empty path)"
                 in
                 (*do I need to do the intersection with former answer?*)
-                let update_answer =
-                  Usual_domains.glb_list new_answer former_answer
+                let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+                let error, bdu_handler, update_answer =
+                  Usual_domains.glb_list_with_and Ckappa_sig.Views_bdu.mvbdu_and
+                    parameters bdu_handler error new_answer former_answer
+                in
+                let dynamic =
+                  Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
                 in
                 error, dynamic, update_answer
             in
             aux dynamic current_path
           in
           (*final intersection with contact map*)
-          let update_answer =
-            Usual_domains.glb_list answer_contact_map new_answer
+          let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+          let error, bdu_handler, update_answer =
+            Usual_domains.glb_list_with_and Ckappa_sig.Views_bdu.mvbdu_and
+              parameters bdu_handler error answer_contact_map new_answer
+          in
+          let dynamic =
+            Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
           in
           error, dynamic, update_answer)
     in
@@ -2146,8 +2343,8 @@ module Domain = struct
 
   (************************************************************************)
 
-  let build_bdu_test_pattern parameters error pattern site_correspondence
-      dynamic =
+  let build_bdu_test_pattern ?start_cv ?modified_agents parameters error pattern
+      site_correspondence dynamic =
     Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
       error
       (fun parameters error _agent_id agent (dynamic, current_list) ->
@@ -2157,41 +2354,60 @@ module Domain = struct
           Exception.warn parameters error __POS__ Exit (dynamic, current_list)
         | Cckappa_sig.Agent agent ->
           let agent_type = agent.Cckappa_sig.agent_name in
-          let error, get_pair_list =
-            Bdu_static_views.get_pair_cv_map_with_restriction_views parameters
-              error agent site_correspondence
+          let error, bool =
+            match modified_agents with
+            | None -> error, false
+            | Some modified_agents ->
+              Covering_classes_main.is_there_new_cv_in_agent ~modified_agents
+                parameters error agent_type
           in
-          (*build bdu_test*)
-          let error, (dynamic, list) =
-            List.fold_left
-              (fun (error, (dynamic, current_list)) (_cv_id, map_res) ->
-                if Ckappa_sig.MvbduVar_map_and_set.Map.is_empty map_res then
-                  error, (dynamic, current_list)
-                else (
-                  let error, pair_list =
-                    Ckappa_sig.MvbduVar_map_and_set.Map.fold
-                      (fun site' state (error, current_list) ->
-                        let pair_list =
-                          (site', (state.Cckappa_sig.min, state.Cckappa_sig.max))
-                          :: current_list
-                        in
-                        error, pair_list)
-                      map_res (error, [])
-                  in
-                  let handler = Analyzer_headers.get_mvbdu_handler dynamic in
-                  let error, handler, bdu_test =
-                    Ckappa_sig.Views_bdu.mvbdu_of_reverse_sorted_range_list
-                      parameters handler error pair_list
-                  in
-                  let dynamic =
-                    Analyzer_headers.set_mvbdu_handler handler dynamic
-                  in
-                  error, (dynamic, (agent_type, bdu_test) :: current_list)
-                ))
-              (error, (dynamic, current_list))
-              get_pair_list
-          in
-          error, (dynamic, list))
+          if not bool then
+            error, (dynamic, current_list)
+          else (
+            let error, cv_max =
+              Covering_classes_main.compute_cv_max ?start_cv parameters error
+                agent_type
+            in
+
+            let error, get_pair_list =
+              Bdu_static_views.get_pair_cv_map_with_restriction_views ~cv_max
+                parameters error agent site_correspondence
+            in
+            (*build bdu_test*)
+            let error, (dynamic, list) =
+              List.fold_left
+                (fun (error, (dynamic, current_list)) (_cv_id, map_res) ->
+                  if Ckappa_sig.MvbduVar_map_and_set.Map.is_empty map_res then
+                    error, (dynamic, current_list)
+                  else (
+                    let error, pair_list =
+                      Ckappa_sig.MvbduVar_map_and_set.Map.fold
+                        (fun site' state (error, current_list) ->
+                          let pair_list =
+                            ( site',
+                              (state.Cckappa_sig.min, state.Cckappa_sig.max) )
+                            :: current_list
+                          in
+                          error, pair_list)
+                        map_res (error, [])
+                    in
+                    let bdu_handler =
+                      Analyzer_headers.get_mvbdu_handler dynamic
+                    in
+                    let error, bdu_handler, bdu_test =
+                      Ckappa_sig.Views_bdu.mvbdu_of_reverse_sorted_range_list
+                        parameters bdu_handler error pair_list
+                    in
+                    let dynamic =
+                      Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
+                    in
+                    error, (dynamic, (agent_type, bdu_test) :: current_list)
+                  ))
+                (error, (dynamic, current_list))
+                get_pair_list
+            in
+            error, (dynamic, list)
+          ))
       pattern.Cckappa_sig.views (dynamic, [])
 
   let precondition_empty_aux parameters error path pattern dynamic bdu_false
@@ -2224,46 +2440,46 @@ module Domain = struct
                 | error, None -> error, bdu_false
                 | error, Some bdu -> error, bdu
               in
-              let handler = Analyzer_headers.get_mvbdu_handler dynamic in
-              let error, handler, bdu_test_X =
-                Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu_X
-                  bdu_test
+              let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+              let error, bdu_handler, bdu_test_X =
+                Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
+                  bdu_X bdu_test
               in
-              let error, handler, singleton =
-                Ckappa_sig.Views_bdu.build_variables_list parameters handler
+              let error, bdu_handler, singleton =
+                Ckappa_sig.Views_bdu.build_variables_list parameters bdu_handler
                   error [ new_site_name ]
               in
-              let error, handler, bdu_proj =
-                Ckappa_sig.Views_bdu.mvbdu_project_keep_only parameters handler
-                  error bdu_test_X singleton
+              let error, bdu_handler, bdu_proj =
+                Ckappa_sig.Views_bdu.mvbdu_project_keep_only parameters
+                  bdu_handler error bdu_test_X singleton
               in
               (* rename new_site_name into 1 *)
-              let error, handler, new_site_name_1 =
-                Ckappa_sig.Views_bdu.build_renaming_list parameters handler
+              let error, bdu_handler, new_site_name_1 =
+                Ckappa_sig.Views_bdu.build_renaming_list parameters bdu_handler
                   error
                   [ new_site_name, Ckappa_sig.mvbdu_var_of_site site_name ]
               in
-              let error, handler, bdu_renamed =
-                Ckappa_sig.Views_bdu.mvbdu_rename parameters handler error
+              let error, bdu_handler, bdu_renamed =
+                Ckappa_sig.Views_bdu.mvbdu_rename parameters bdu_handler error
                   bdu_proj new_site_name_1
               in
               (* conjunction between bdu and bdu'*)
-              let error, handler, bdu =
-                Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu
+              let error, bdu_handler, bdu =
+                Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error bdu
                   bdu_renamed
               in
               let dynamic =
-                Analyzer_headers.set_mvbdu_handler handler dynamic
+                Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
               in
               error, dynamic, bdu)
             (error, dynamic, bdu) cv_list)
         (error, dynamic, bdu_true) list
     in
-    let handler = Analyzer_headers.get_mvbdu_handler dynamic in
-    let error, handler, list =
-      Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters handler error bdu
+    let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+    let error, bdu_handler, list =
+      Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters bdu_handler error bdu
     in
-    let dynamic = Analyzer_headers.set_mvbdu_handler handler dynamic in
+    let dynamic = Analyzer_headers.set_mvbdu_handler bdu_handler dynamic in
     let error, state_lists =
       List.fold_left
         (fun (error, output) list ->
@@ -2328,7 +2544,10 @@ module Domain = struct
     let error, dynamic, bdu_true = get_mvbdu_true static dynamic error in
     (*-----------------------------------------------------------*)
     let kappa_handler = get_kappa_handler static in
-    let fixpoint_result = get_fixpoint_result dynamic in
+    let error, dynamic, fixpoint_result =
+      get_fixpoint_result_without_working_set_vars parameters error static
+        dynamic
+    in
     let dual_contact_map = get_store_dual_contact_map dynamic in
     let store_agent_name_from_pattern = get_agent_name_from_pattern static in
     let site_correspondence = get_remanent_triple static in
@@ -2346,6 +2565,10 @@ module Domain = struct
     (* Then, answer false *)
     (* Othewise keep on iterating *)
     try
+      let error, cv_max =
+        Covering_classes_main.compute_cv_max parameters error
+          Ckappa_sig.dummy_agent_name
+      in
       let error, (dynamic, result_bdu_guard) =
         Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold
           parameters error
@@ -2371,7 +2594,7 @@ module Domain = struct
                 in
                 let error, get_pair_list =
                   Bdu_static_views.get_pair_cv_map_with_restriction_views
-                    parameters error agent site_correspondence
+                    ~cv_max parameters error agent site_correspondence
                 in
                 (*build bdu_test*)
                 let error, dynamic, result_bdu_guard =
@@ -2393,13 +2616,12 @@ module Domain = struct
                               error, pair_list)
                             map_res (error, [])
                         in
-                        let handler = get_mvbdu_handler dynamic in
-                        let error, handler, bdu_test =
+                        let bdu_handler = get_mvbdu_handler dynamic in
+                        let error, bdu_handler, bdu_test =
                           Ckappa_sig.Views_bdu
-                          .mvbdu_of_reverse_sorted_range_list parameters handler
-                            error pair_list
+                          .mvbdu_of_reverse_sorted_range_list parameters
+                            bdu_handler error pair_list
                         in
-                        let dynamic = set_mvbdu_handler handler dynamic in
                         (*check bdu_test with bdu in result*)
                         let error, bdu_X =
                           match
@@ -2410,31 +2632,35 @@ module Domain = struct
                           | error, None -> error, bdu_false
                           | error, Some bdu -> error, bdu
                         in
-                        let handler = get_mvbdu_handler dynamic in
                         (*if it does not overlap then answer false, otherwise
                           continue*)
-                        let error, handler, bdu_inter =
-                          Ckappa_sig.mvbdu_and_for_guards parameters handler
+                        let error, bdu_handler, bdu_inter =
+                          Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler
                             error bdu_test bdu_X
                         in
-                        let dynamic = set_mvbdu_handler handler dynamic in
+                        let are_equal =
+                          Ckappa_sig.Views_bdu.equal bdu_inter bdu_false
+                        in
+
+                        let dynamic = set_mvbdu_handler bdu_handler dynamic in
                         (*check if it is overlap or not?*)
-                        if Ckappa_sig.Views_bdu.equal bdu_inter bdu_false then
+                        if are_equal then
                           raise (False (error, dynamic))
                         else (
                           (*continue to iterate*)
                           (*project the resulting bdu to keep only the guard_parameters
                             and rename the guard parameters to the original index*)
-                          let error, handler, bdu_proj_guard =
+                          let error, bdu_handler, bdu_proj_guard =
                             project_bdu_keep_only_guard_parameters parameters
-                              error handler bdu_inter nr_guard_parameters nsites
+                              error bdu_handler bdu_inter nr_guard_parameters
+                              nsites
                           in
                           (* intersect result with the current guard bdu*)
-                          let error, handler, result_bdu_guard =
-                            Ckappa_sig.mvbdu_and_for_guards parameters handler
-                              error result_bdu_guard bdu_proj_guard
+                          let error, bdu_handler, result_bdu_guard =
+                            Ckappa_sig.Views_bdu.mvbdu_and parameters
+                              bdu_handler error result_bdu_guard bdu_proj_guard
                           in
-                          let dynamic = set_mvbdu_handler handler dynamic in
+                          let dynamic = set_mvbdu_handler bdu_handler dynamic in
                           error, dynamic, result_bdu_guard
                         )
                       ))
@@ -2455,6 +2681,7 @@ module Domain = struct
           (fun
             parameters
             error
+            _static
             (dynamic : Analyzer_headers.global_dynamic_information)
             (current_path : Communication.path)
             former_answer
@@ -2547,8 +2774,16 @@ module Domain = struct
                     scan_bot ~also_scan_top:false __POS__ parameters error
                       new_answer " whie navigating"
                   in
-                  let update_answer =
-                    Usual_domains.glb_list new_answer former_answer
+                  let bdu_handler =
+                    Analyzer_headers.get_mvbdu_handler dynamic
+                  in
+                  let error, bdu_handler, update_answer =
+                    Usual_domains.glb_list_with_and
+                      Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler
+                      error new_answer former_answer
+                  in
+                  let dynamic =
+                    Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
                   in
                   error, dynamic, update_answer
                 | [] ->
@@ -2562,16 +2797,37 @@ module Domain = struct
                     scan_bot ~also_scan_top:false __POS__ parameters error
                       new_answer " while navigating (empty path)"
                   in
-                  let update_answer =
-                    Usual_domains.glb_list new_answer former_answer
+                  let l_true a =
+                    match a with
+                    | Usual_domains.Any -> Usual_domains.Any
+                    | Usual_domains.Undefined -> Usual_domains.Undefined
+                    | Usual_domains.Val l ->
+                      (* TO DO *)
+                      Usual_domains.Val
+                        (List.rev_map (fun a -> a, bdu_true) (List.rev l))
+                  in
+
+                  let handler = Analyzer_headers.get_mvbdu_handler dynamic in
+                  let error, handler, update_answer =
+                    Usual_domains.glb_list_with_and
+                      Ckappa_sig.Views_bdu.mvbdu_and parameters handler error
+                      (l_true new_answer) former_answer
+                  in
+                  let dynamic =
+                    Analyzer_headers.set_mvbdu_handler handler dynamic
                   in
                   error, dynamic, update_answer
               in
               aux dynamic current_path
             in
             (*---------------------------------------------------------*)
-            let update_answer =
-              Usual_domains.glb_list answer_contact_map new_answer
+            let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
+            let error, bdu_handler, update_answer =
+              Usual_domains.glb_list_with_and Ckappa_sig.Views_bdu.mvbdu_and
+                parameters bdu_handler error answer_contact_map new_answer
+            in
+            let dynamic =
+              Analyzer_headers.set_mvbdu_handler bdu_handler dynamic
             in
             error, dynamic, update_answer)
       in
@@ -2594,30 +2850,29 @@ module Domain = struct
   let compute_bdu_update_aux static dynamic error bdu_test list_a bdu_X
       precondition_guard_bdu =
     let parameters = get_parameter static in
-    let restriction_bdu = get_restriction_mvbdu static in
     let parameter_views =
       Remanent_parameters.update_prefix parameters "\t\t\t"
     in
-    let handler = get_mvbdu_handler dynamic in
-    let error, handler, bdu_inter =
-      Ckappa_sig.mvbdu_and_for_guards parameter_views handler error bdu_X
+    let bdu_handler = get_mvbdu_handler dynamic in
+    let error, bdu_handler, bdu_inter =
+      Ckappa_sig.Views_bdu.mvbdu_and parameter_views bdu_handler error bdu_X
         bdu_test
     in
     (*redefine with modification list*)
-    let error, handler, bdu_redefine =
-      Ckappa_sig.Views_bdu.mvbdu_redefine parameter_views handler error
+    let error, bdu_handler, bdu_redefine =
+      Ckappa_sig.Views_bdu.mvbdu_redefine parameter_views bdu_handler error
         bdu_inter list_a
     in
     (* add guard information from the precondition*)
-    let error, handler, bdu_with_guard =
-      Ckappa_sig.mvbdu_and_for_guards parameter_views handler error bdu_redefine
-        precondition_guard_bdu
+    let error, bdu_handler, bdu_with_guard =
+      Ckappa_sig.Views_bdu.mvbdu_and parameter_views bdu_handler error
+        bdu_redefine precondition_guard_bdu
     in
-    let error, handler, bdu_result =
-      Ckappa_sig.mvbdu_or_for_guards parameters handler error bdu_with_guard
-        bdu_X restriction_bdu
+    let error, bdu_handler, bdu_result =
+      Ckappa_sig.Views_bdu.mvbdu_or parameters bdu_handler error bdu_with_guard
+        bdu_X
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
+    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, bdu_result
 
   (*************************************************************)
@@ -2635,50 +2890,53 @@ module Domain = struct
   let compute_bdu_update_creation static dynamic error bdu_creation bdu_X
       precondition_guard_bdu =
     let parameters = get_parameter static in
-    let handler = get_mvbdu_handler dynamic in
-    let restriction_bdu = get_restriction_mvbdu static in
+    let bdu_handler = get_mvbdu_handler dynamic in
     (* add guard information from the precondition*)
-    let error, handler, bdu_with_guard =
-      Ckappa_sig.mvbdu_and_for_guards parameters handler error bdu_creation
+    let error, bdu_handler, bdu_with_guard =
+      Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error bdu_creation
         precondition_guard_bdu
     in
-    let error, handler, bdu_result =
-      Ckappa_sig.mvbdu_or_for_guards parameters handler error bdu_with_guard
-        bdu_X restriction_bdu
+    let error, bdu_handler, bdu_result =
+      Ckappa_sig.Views_bdu.mvbdu_or parameters bdu_handler error bdu_with_guard
+        bdu_X
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
+    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, bdu_result
 
   (***************************************************************)
 
-  let compute_bdu_update_side_effects static dynamic error bdu_test list_a bdu_X
-      precondition_guard_bdu =
+  let compute_bdu_update_side_effects static dynamic error bdu_test list_a
+      (bdu, bdu_X) precondition_guard_bdu =
     let parameters = get_parameter static in
-    let restriction_bdu = get_restriction_mvbdu static in
     let parameter_views =
       Remanent_parameters.update_prefix parameters "\t\t\t"
     in
-    let handler = get_mvbdu_handler dynamic in
-    let error, handler, bdu_inter =
-      Ckappa_sig.mvbdu_and_for_guards parameter_views handler error bdu_X
+    let bdu_handler = get_mvbdu_handler dynamic in
+    let error, bdu_handler, bdu_inter =
+      Ckappa_sig.Views_bdu.mvbdu_and parameter_views bdu_handler error bdu_X
         bdu_test
     in
+    let error, bdu_handler, bdu_inter =
+      (* TO DO CHECK *)
+      Ckappa_sig.Views_bdu.mvbdu_and parameter_views bdu_handler error bdu
+        bdu_inter
+    in
     (*redefine with modification list*)
-    let error, handler, bdu_redefine =
-      Ckappa_sig.Views_bdu.mvbdu_redefine parameter_views handler error
+    let error, bdu_handler, bdu_redefine =
+      Ckappa_sig.Views_bdu.mvbdu_redefine parameter_views bdu_handler error
         bdu_inter list_a
     in
     (* add guard information from the precondition*)
-    let error, handler, bdu_with_guard =
-      Ckappa_sig.mvbdu_and_for_guards parameter_views handler error bdu_redefine
-        precondition_guard_bdu
+    let error, bdu_handler, bdu_with_guard =
+      Ckappa_sig.Views_bdu.mvbdu_and parameter_views bdu_handler error
+        bdu_redefine precondition_guard_bdu
     in
     (*do the union of bdu_redefine and bdu_X*)
-    let error, handler, bdu_result =
-      Ckappa_sig.mvbdu_or_for_guards parameters handler error bdu_with_guard
-        bdu_X restriction_bdu
+    let error, bdu_handler, bdu_result =
+      Ckappa_sig.Views_bdu.mvbdu_or parameters bdu_handler error bdu_with_guard
+        bdu_X
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
+    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, bdu_result
 
   (****************************************************************)
@@ -2812,15 +3070,6 @@ module Domain = struct
   (**************************************************************************)
   (*apply rules in different cases*)
 
-  let can_we_prove_this_is_the_first_application precondition =
-    match Communication.is_the_rule_applied_for_the_first_time precondition with
-    | Usual_domains.Sure_value b ->
-      if b then
-        true
-      else
-        false
-    | Usual_domains.Maybe -> false
-
   let compute_views_enabled static dynamic error rule_id precondition =
     (* get information about guard parameters from precondition *)
     let parameters = get_parameter static in
@@ -2836,17 +3085,8 @@ module Domain = struct
     (*-----------------------------------------------------------------------*)
     (*deal with creation*)
     let error, dynamic, event_list =
-      let b = can_we_prove_this_is_the_first_application precondition in
-      if b then (
-        (*if Sure_value is true then compute creation_enabled*)
-        let error, dynamic, event_list =
-          compute_views_creation_enabled static dynamic error rule_id event_list
-            precondition_guard_bdu
-        in
-        error, dynamic, event_list
-      ) else
-        (*Sure_value is false*)
-        error, dynamic, event_list
+      compute_views_creation_enabled static dynamic error rule_id event_list
+        precondition_guard_bdu
     in
     error, dynamic, event_list
 
@@ -2859,7 +3099,7 @@ module Domain = struct
     error, dynamic, (precondition, event_list)
 
   let apply_one_side_effect static dynamic error _rule_id
-      (_, (agent_name, site, state)) precondition =
+      (_, (agent_name, site, (state, bdu))) precondition =
     let parameters = get_parameter static in
     let error, dynamic, precondition_guard_bdu =
       get_state_of_guard_parameters parameters dynamic error precondition
@@ -2881,16 +3121,16 @@ module Domain = struct
         (fun (error, dynamic, event_list) (cv_id, site') ->
           let list_test = [ site', state ] in
           let list_modif = [ site', Ckappa_sig.dummy_state_index ] in
-          let handler = get_mvbdu_handler dynamic in
-          let error, handler, bdu_test =
+          let bdu_handler = get_mvbdu_handler dynamic in
+          let error, bdu_handler, bdu_test =
             Ckappa_sig.Views_bdu.mvbdu_of_reverse_sorted_association_list
-              parameters handler error list_test
+              parameters bdu_handler error list_test
           in
-          let error, handler, list_modif =
-            Ckappa_sig.Views_bdu.build_association_list parameters handler error
-              list_modif
+          let error, bdu_handler, list_modif =
+            Ckappa_sig.Views_bdu.build_association_list parameters bdu_handler
+              error list_modif
           in
-          let dynamic = set_mvbdu_handler handler dynamic in
+          let dynamic = set_mvbdu_handler bdu_handler dynamic in
           let fixpoint_result = get_fixpoint_result dynamic in
           let error, dynamic, bdu_false =
             get_mvbdu_false static dynamic error
@@ -2906,7 +3146,7 @@ module Domain = struct
           in
           let error, dynamic, bdu_update =
             compute_bdu_update_side_effects static dynamic error bdu_test
-              list_modif bdu_X precondition_guard_bdu
+              list_modif (bdu, bdu_X) precondition_guard_bdu
           in
           let error, dynamic, event_list =
             add_link ~title:"Dealing with side effects" error static dynamic
@@ -2953,38 +3193,39 @@ module Domain = struct
 
   (**************************************************************************)
   let smash_map decomposition ?threshold
-      ~show_dep_with_dimmension_higher_than:_dim_min parameters handler error
-      handler_kappa (*store_new_index_pair_map*) site_correspondence result =
+      ~show_dep_with_dimmension_higher_than:_dim_min parameters bdu_handler
+      error handler_kappa (*store_new_index_pair_map*) site_correspondence
+      result =
     let nsites = Handler.get_nsites handler_kappa in
-    let error', handler, mvbdu_true =
-      Ckappa_sig.Views_bdu.mvbdu_true parameters handler error
+    let error', bdu_handler, mvbdu_true =
+      Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
     in
     let error =
       Exception.check_point Exception.warn parameters error error' __POS__ Exit
     in
     Covering_classes_type.AgentCV_map_and_set.Map.fold
-      (fun (agent_type, cv_id) bdu (error, handler, output) ->
-        let error, handler, list =
-          decomposition parameters handler error ?threshold bdu
+      (fun (agent_type, cv_id) bdu (error, bdu_handler, output) ->
+        let error, bdu_handler, list =
+          decomposition parameters bdu_handler error ?threshold bdu
         in
         let error, (_, map2) =
           get_list_of_sites_correspondence_map parameters error agent_type cv_id
             site_correspondence
         in
         List.fold_left
-          (fun (error, handler, output) bdu ->
+          (fun (error, bdu_handler, output) bdu ->
             (* rename bdu to the original variable names *)
-            let error, handler, renamed_mvbdu =
-              rename_bdu_to_original_names parameters error handler bdu map2
+            let error', bdu_handler, renamed_mvbdu =
+              rename_bdu_to_original_names parameters error bdu_handler bdu map2
                 nsites
             in
             let error =
               Exception.check_point Exception.warn parameters error error'
                 __POS__ Exit
             in
-            let error, handler, hconsed_vars =
-              Ckappa_sig.Views_bdu.variables_list_of_mvbdu parameters handler
-                error renamed_mvbdu
+            let error, bdu_handler, hconsed_vars =
+              Ckappa_sig.Views_bdu.variables_list_of_mvbdu parameters
+                bdu_handler error renamed_mvbdu
             in
             let error, cv_map_opt =
               Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
@@ -2995,31 +3236,32 @@ module Domain = struct
               | None -> error, Wrapped_modules.LoggedIntMap.empty
               | Some map -> error, map
             in
-            let error, handler, cv_map' =
+            let error, bdu_handler, cv_map' =
               Ckappa_sig.Views_bdu.store_by_variables_list
                 Wrapped_modules.LoggedIntMap.find_default_without_logs
                 Wrapped_modules.LoggedIntMap.add_or_overwrite mvbdu_true
-                Ckappa_sig.mvbdu_and_for_guards parameters handler error
+                Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
                 hconsed_vars renamed_mvbdu cv_map
             in
             let error, output =
               Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
                 parameters error agent_type cv_map' output
             in
-            error, handler, output)
-          (error, handler, output) list)
+            error, bdu_handler, output)
+          (error, bdu_handler, output)
+          list)
       result
       (let error, agent_map =
          Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
            parameters error 0
        in
-       error, handler, agent_map)
+       error, bdu_handler, agent_map)
 
   (**************************************************************************)
 
   let stabilise_bdu_update_map_gen_decomposition decomposition ~smash
-      ~show_dep_with_dimmension_higher_than:dim_min parameters handler error
-      handler_kappa site_correspondence result restriction_bdu with_threshold =
+      ~show_dep_with_dimmension_higher_than:dim_min parameters bdu_handler error
+      handler_kappa site_correspondence result with_threshold =
     let nsites = Handler.get_nsites handler_kappa in
     let log = Remanent_parameters.get_logger parameters in
     let threshold =
@@ -3029,19 +3271,25 @@ module Domain = struct
         None
     in
     if smash then (
-      let error', handler, output =
+      let error', bdu_handler, output =
         smash_map decomposition ?threshold
-          ~show_dep_with_dimmension_higher_than:dim_min parameters handler error
-          handler_kappa site_correspondence result
+          ~show_dep_with_dimmension_higher_than:dim_min parameters bdu_handler
+          error handler_kappa site_correspondence result
       in
       let error =
         Exception.check_point Exception.warn parameters error error' __POS__
           Exit
       in
-      let error, (handler, list) =
+      let error, bdu_handler, bdu_true =
+        Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
+      in
+      let error, bdu_handler, bdu_false =
+        Ckappa_sig.Views_bdu.mvbdu_false parameters bdu_handler error
+      in
+      let error, (bdu_handler, list) =
         Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold
           parameters error
-          (fun parameters error agent_type map (handler, list) ->
+          (fun parameters error agent_type map (bdu_handler, list) ->
             let error, agent_string =
               try
                 Handler.string_of_agent parameters error handler_kappa
@@ -3052,46 +3300,32 @@ module Domain = struct
             in
             (*-----------------------------------------------------------*)
             Wrapped_modules.LoggedIntMap.fold
-              (fun _ mvbdu (error, (handler, list)) ->
-                let error, handler, is_true =
-                  Ckappa_sig.mvbdu_is_true_for_guards parameters handler error
-                    mvbdu restriction_bdu
-                in
-                if is_true && with_threshold then
-                  error, (handler, list)
+              (fun _ mvbdu (error, (bdu_handler, list)) ->
+                let is_true = Ckappa_sig.Views_bdu.equal mvbdu bdu_true in
+                let is_false = Ckappa_sig.Views_bdu.equal mvbdu bdu_false in
+                if (is_true && with_threshold) || is_false then
+                  error, (bdu_handler, list)
                 else (
-                  let error, handler =
-                    if local_trace || Remanent_parameters.get_trace parameters
-                    then (
-                      let () = Loggers.fprintf log "INTENSIONAL DESCRIPTION:" in
-                      let () = Loggers.print_newline log in
-                      let () = Ckappa_sig.Views_bdu.print parameters mvbdu in
-                      let () = Loggers.fprintf log "EXTENSIONAL DESCRIPTION:" in
-                      let () = Loggers.print_newline log in
-                      error, handler
-                    ) else
-                      error, handler
-                  in
-                  let error, (handler, translation) =
-                    Translation_in_natural_language.translate parameters handler
-                      error handler_kappa
+                  let error, (bdu_handler, translation) =
+                    Translation_in_natural_language.translate parameters
+                      bdu_handler error handler_kappa
                       (fun _ e i -> e, i)
-                      mvbdu nsites restriction_bdu
+                      mvbdu nsites
                   in
                   (*-------------------------------------------------------*)
                   ( error,
-                    ( handler,
+                    ( bdu_handler,
                       (agent_string, agent_type, mvbdu, translation) :: list ) )
                 ))
               map
-              (error, (handler, list)))
-          output (handler, [])
+              (error, (bdu_handler, list)))
+          output (bdu_handler, [])
       in
-      error, handler, List.rev list
+      error, bdu_handler, List.rev list
     ) else (
-      let error, (handler, list) =
+      let error, (bdu_handler, list) =
         Covering_classes_type.AgentCV_map_and_set.Map.fold
-          (fun (agent_type, cv_id) bdu_update (error, (handler, list)) ->
+          (fun (agent_type, cv_id) bdu_update (error, (bdu_handler, list)) ->
             let error, agent_string =
               try
                 Handler.string_of_agent parameters error handler_kappa
@@ -3118,25 +3352,13 @@ module Domain = struct
                 cv_id site_correspondence
             in
             (*-----------------------------------------------------------*)
-            let error, handler, list' =
-              decomposition parameters handler error ?threshold bdu_update
+            let error, bdu_handler, list' =
+              decomposition parameters bdu_handler error ?threshold bdu_update
             in
             (*-----------------------------------------------------------*)
-            let error, (handler, list) =
+            let error, (bdu_handler, list) =
               List.fold_left
-                (fun (error, (handler, list)) mvbdu ->
-                  let error, handler =
-                    if local_trace || Remanent_parameters.get_trace parameters
-                    then (
-                      let () = Loggers.fprintf log "INTENSIONAL DESCRIPTION:" in
-                      let () = Loggers.print_newline log in
-                      let () = Ckappa_sig.Views_bdu.print parameters mvbdu in
-                      let () = Loggers.fprintf log "EXTENSIONAL DESCRIPTION:" in
-                      let () = Loggers.print_newline log in
-                      error, handler
-                    ) else
-                      error, handler
-                  in
+                (fun (error, (bdu_handler, list)) mvbdu ->
                   let rename_site parameters error site_type =
                     match
                       Ckappa_sig.site_or_guard_p_of_mvbdu_var site_type nsites
@@ -3156,32 +3378,31 @@ module Domain = struct
                       in
                       error, site_type
                   in
-                  let error, (handler, translation) =
-                    Translation_in_natural_language.translate parameters handler
-                      error handler_kappa rename_site mvbdu nsites
-                      restriction_bdu
+                  let error, (bdu_handler, translation) =
+                    Translation_in_natural_language.translate parameters
+                      bdu_handler error handler_kappa rename_site mvbdu nsites
                   in
                   (*----------------------------------------------------*)
                   ( error,
-                    ( handler,
+                    ( bdu_handler,
                       (agent_string, agent_type, mvbdu, translation) :: list ) ))
-                (error, (handler, list))
+                (error, (bdu_handler, list))
                 list'
             in
-            error, (handler, list))
+            error, (bdu_handler, list))
           result
-          (error, (handler, []))
+          (error, (bdu_handler, []))
       in
-      error, handler, List.rev list
+      error, bdu_handler, List.rev list
     )
 
   let print_bdu_update_map_gen_decomposition decomposition ~sort ~smash
-      ~show_dep_with_dimmension_higher_than:dim_min parameters handler error
-      handler_kappa with_threshold site_correspondence result restriction_bdu =
-    let error, handler, list =
+      ~show_dep_with_dimmension_higher_than:dim_min parameters bdu_handler error
+      handler_kappa with_threshold site_correspondence result =
+    let error, bdu_handler, list =
       stabilise_bdu_update_map_gen_decomposition decomposition ~smash
-        ~show_dep_with_dimmension_higher_than:dim_min parameters handler error
-        handler_kappa site_correspondence result restriction_bdu with_threshold
+        ~show_dep_with_dimmension_higher_than:dim_min parameters bdu_handler
+        error handler_kappa site_correspondence result with_threshold
     in
     let error, list =
       if sort then
@@ -3203,16 +3424,15 @@ module Domain = struct
       else
         error, list
     in
-    let error, handler =
+    let error, bdu_handler =
       List.fold_left
-        (fun (error, handler) (agent_string, agent_type, _, translation) ->
+        (fun (error, bdu_handler) (agent_string, agent_type, _, translation) ->
           Translation_in_natural_language.print
             ~show_dep_with_dimmension_higher_than:dim_min parameters
-            handler_kappa handler restriction_bdu error agent_string agent_type
-            translation)
-        (error, handler) list
+            handler_kappa bdu_handler error agent_string agent_type translation)
+        (error, bdu_handler) list
     in
-    error, handler
+    error, bdu_handler
 
   (****************************************************************)
   (*Print for NON-Relational properties*)
@@ -3225,12 +3445,11 @@ module Domain = struct
       Ckappa_sig.Views_bdu.mvbdu_cartesian_abstraction_with_threshold parameters
         bdu_handler error ~threshold bdu
 
-  let print_bdu_update_map_cartesian_abstraction parameters handler error
+  let print_bdu_update_map_cartesian_abstraction parameters bdu_handler error
       handler_kappa with_threshold =
-    print_bdu_update_map_gen_decomposition ~sort:true
-      ~smash:(not with_threshold) ~show_dep_with_dimmension_higher_than:1
-      mvbdu_cartesian_abstraction parameters handler error handler_kappa
-      with_threshold
+    print_bdu_update_map_gen_decomposition ~sort:true ~smash:true
+      ~show_dep_with_dimmension_higher_than:1 mvbdu_cartesian_abstraction
+      parameters bdu_handler error handler_kappa with_threshold
 
   (*****************************************************************)
   (*Print for relational properties*)
@@ -3245,9 +3464,9 @@ module Domain = struct
       Ckappa_sig.Views_bdu.mvbdu_full_cartesian_decomposition_with_threshold
         parameters bdu_handler error ~threshold bdu
 
-  let print_bdu_update_map_cartesian_decomposition parameters handler error
+  let print_bdu_update_map_cartesian_decomposition parameters bdu_handler error
       handler_kappa with_threshold =
-    print_bdu_update_map_gen_decomposition ~smash:(not with_threshold)
+    print_bdu_update_map_gen_decomposition ~smash:true
       ~show_dep_with_dimmension_higher_than:
         (if
            Remanent_parameters
@@ -3256,12 +3475,12 @@ module Domain = struct
            2
          else
            1)
-      mvbdu_full_cartesian_decomposition parameters handler error handler_kappa
-      with_threshold
+      mvbdu_full_cartesian_decomposition parameters bdu_handler error
+      handler_kappa with_threshold
 
   (*****************************************************************)
-  let print_separating_edges parameters handler error compil _handler_kappa list
-      =
+  let print_separating_edges parameters bdu_handler error compil _handler_kappa
+      list =
     let log = Remanent_parameters.get_logger parameters in
     let () = Loggers.print_newline log in
     let () =
@@ -3269,10 +3488,10 @@ module Domain = struct
         "------------------------------------------------------------"
     in
     let () = Loggers.print_newline log in
-    let error, handler =
+    let error, bdu_handler =
       if Mods.IntMap.is_empty list then (
         let () = Loggers.fprintf log "There may be no separating transitions" in
-        error, handler
+        error, bdu_handler
       ) else (
         let () =
           Loggers.fprintf log "The following transitions are separating:"
@@ -3301,13 +3520,13 @@ module Domain = struct
             list error
         in
         let () = Loggers.print_newline log in
-        error, handler
+        error, bdu_handler
       )
     in
-    error, handler
+    error, bdu_handler
 
-  let print_result_fixpoint_aux parameters handler error handler_kappa
-      site_correspondence result static =
+  let print_result_fixpoint_aux parameters bdu_handler error handler_kappa
+      site_correspondence result =
     let log = Remanent_parameters.get_logger parameters in
     if Remanent_parameters.get_dump_reachability_analysis_result parameters then (
       let error =
@@ -3350,10 +3569,9 @@ module Domain = struct
           "------------------------------------------------------------"
       in
       let () = Loggers.print_newline log in
-      let og_restriction_bdu = get_restriction_mvbdu static in
-      let error, handler =
-        print_bdu_update_map_cartesian_abstraction parameters handler error
-          handler_kappa (i > 0) site_correspondence result og_restriction_bdu
+      let error, bdu_handler =
+        print_bdu_update_map_cartesian_abstraction parameters bdu_handler error
+          handler_kappa (i > 0) site_correspondence result
       in
       let () = Loggers.print_newline log in
       let () =
@@ -3368,14 +3586,13 @@ module Domain = struct
           "------------------------------------------------------------"
       in
       let () = Loggers.print_newline log in
-      let error, handler =
+      let error, bdu_handler =
         print_bdu_update_map_cartesian_decomposition ~sort:true parameters
-          handler error handler_kappa (i > 0) site_correspondence result
-          og_restriction_bdu
+          bdu_handler error handler_kappa (i > 0) site_correspondence result
       in
-      error, handler
+      error, bdu_handler
     ) else
-      error, handler
+      error, bdu_handler
 
   (************************************************************************)
 
@@ -3383,32 +3600,36 @@ module Domain = struct
     let parameters = get_parameter static in
     let kappa_handler = get_kappa_handler static in
     let site_correspondence = get_site_correspondence_array static in
-    let fixpoint_result = get_fixpoint_result dynamic in
-    let handler = get_mvbdu_handler dynamic in
+    let error, dynamic, fixpoint_result =
+      get_fixpoint_result_without_working_set_vars parameters error static
+        dynamic
+    in
+    let bdu_handler = get_mvbdu_handler dynamic in
     let compil = get_compil static in
-    let error, handler =
+    let error, bdu_handler =
       if
         local_trace
         || Remanent_parameters.get_compute_separating_transitions parameters
       then (
         match get_separating_transitions dynamic with
-        | None -> error, handler
+        | None -> error, bdu_handler
         | Some l ->
-          print_separating_edges parameters handler error compil kappa_handler l
+          print_separating_edges parameters bdu_handler error compil
+            kappa_handler l
       ) else
-        error, handler
+        error, bdu_handler
     in
-    let error, handler =
+    let error, bdu_handler =
       if
         local_trace
         || Remanent_parameters.get_dump_reachability_analysis_result parameters
       then
-        print_result_fixpoint_aux parameters handler error kappa_handler
-          site_correspondence fixpoint_result static
+        print_result_fixpoint_aux parameters bdu_handler error kappa_handler
+          site_correspondence fixpoint_result
       else
-        error, handler
+        error, bdu_handler
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
+    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, ()
 
   (**************************************************************************)
@@ -3427,20 +3648,26 @@ module Domain = struct
         || Remanent_parameters.get_compute_separating_transitions parameters
       then (
         let handler_kappa = get_kappa_handler static in
-        let handler = get_mvbdu_handler dynamic in
         let compil = get_compil static in
         let site_correspondence = get_site_correspondence_array static in
-        let f _parameters handler error ?threshold a =
+        let f _parameters bdu_handler error ?threshold a =
           let _ = threshold in
-          error, handler, [ a ]
+          error, bdu_handler, [ a ]
         in
-        let error, handler, output =
-          smash_map f parameters handler error
+        let error, dynamic, fixpoint_result =
+          get_fixpoint_result_without_working_set_vars parameters error static
+            dynamic
+        in
+        let error, dynamic, () =
+          print_fixpoint_result static dynamic error fixpoint_result
+        in
+        let bdu_handler = get_mvbdu_handler dynamic in
+        let error, bdu_handler, output =
+          smash_map f parameters bdu_handler error
             ~show_dep_with_dimmension_higher_than:1 handler_kappa
-            site_correspondence
-            (get_fixpoint_result dynamic)
+            site_correspondence fixpoint_result
         in
-        let error, log_info, handler, bridges, transition_systems_length =
+        let error, log_info, bdu_handler, bridges, transition_systems_length =
           if
             Remanent_parameters.get_compute_separating_transitions parameters
             && Remanent_parameters.get_use_macrotransitions_in_local_traces
@@ -3450,9 +3677,9 @@ module Domain = struct
               Remanent_parameters.set_use_macrotransitions_in_local_traces
                 parameters false
             in
-            let error, log_info, handler, bridges, _ =
+            let error, log_info, bdu_handler, bridges, _ =
               Agent_trace.agent_trace parameters' (get_log_info dynamic) error
-                dead_rules handler
+                dead_rules bdu_handler
                 (get_global_static_information static)
                 handler_kappa compil output
             in
@@ -3460,16 +3687,16 @@ module Domain = struct
               Remanent_parameters.set_compute_separating_transitions parameters
                 false
             in
-            let error, log_info, handler, _, transition_systems_length =
+            let error, log_info, bdu_handler, _, transition_systems_length =
               Agent_trace.agent_trace parameters' log_info error dead_rules
-                handler
+                bdu_handler
                 (get_global_static_information static)
                 handler_kappa compil output
             in
-            error, log_info, handler, bridges, transition_systems_length
+            error, log_info, bdu_handler, bridges, transition_systems_length
           ) else
             Agent_trace.agent_trace parameters (get_log_info dynamic) error
-              dead_rules handler
+              dead_rules bdu_handler
               (get_global_static_information static)
               handler_kappa compil output
         in
@@ -3484,7 +3711,7 @@ module Domain = struct
           | Some transition_system_length ->
             set_transition_system_length transition_system_length dynamic
         in
-        error, set_mvbdu_handler handler (set_log_info log_info dynamic)
+        error, set_mvbdu_handler bdu_handler (set_log_info log_info dynamic)
       ) else
         error, dynamic
     in
@@ -3500,31 +3727,31 @@ module Domain = struct
     | None -> error, dynamic, kasa_state
     | Some ranges ->
       let kappa_handler = get_kappa_handler static in
-      let handler = get_mvbdu_handler dynamic in
+      let bdu_handler = get_mvbdu_handler dynamic in
       let parameters = get_parameter static in
       let nsites = Handler.get_nsites kappa_handler in
       let contact_map = Preprocess.init_contact_map in
       (*-----------------------------------------------*)
-      let error, (handler, contact_map) =
+      let error, (bdu_handler, contact_map) =
         Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold
           parameters error
-          (fun parameters error ag_type site_map (handler, contact_map) ->
+          (fun parameters error ag_type site_map (bdu_handler, contact_map) ->
             let error, contact_map =
               Preprocess.declare_agent parameters error ag_type contact_map
             in
             Wrapped_modules.LoggedIntMap.fold
-              (fun _ mvbdu (error, (handler, contact_map)) ->
-                let error, handler, list_of_states =
-                  Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters handler
-                    error mvbdu
+              (fun _ mvbdu (error, (bdu_handler, contact_map)) ->
+                let error, bdu_handler, list_of_states =
+                  Ckappa_sig.Views_bdu.extensional_of_mvbdu parameters
+                    bdu_handler error mvbdu
                 in
                 match list_of_states with
-                | [] -> error, (handler, contact_map)
+                | [] -> error, (bdu_handler, contact_map)
                 | [ (site_type, _) ] :: _ ->
                   (match
                      Ckappa_sig.site_or_guard_p_of_mvbdu_var site_type nsites
                    with
-                  | Ckappa_sig.Guard_p _ -> error, (handler, contact_map)
+                  | Ckappa_sig.Guard_p _ -> error, (bdu_handler, contact_map)
                   | Ckappa_sig.Site site_type ->
                     let error, contact_map =
                       Preprocess.declare_site parameters error ag_type site_type
@@ -3551,8 +3778,8 @@ module Domain = struct
                                 contact_map)
                           (error, contact_map) list_of_states
                       in
-                      error, (handler, contact_map)
-                    | Ckappa_sig.Counter _ -> error, (handler, contact_map)
+                      error, (bdu_handler, contact_map)
+                    | Ckappa_sig.Counter _ -> error, (bdu_handler, contact_map)
                     | Ckappa_sig.Binding _ ->
                       let error, contact_map =
                         List.fold_left
@@ -3583,15 +3810,15 @@ module Domain = struct
                                 contact_map)
                           (error, contact_map) list_of_states
                       in
-                      error, (handler, contact_map)))
+                      error, (bdu_handler, contact_map)))
                 | _ :: _ ->
                   Exception.warn parameters error __POS__ Exit
-                    (handler, contact_map))
+                    (bdu_handler, contact_map))
               site_map
-              (error, (handler, contact_map)))
-          ranges (handler, contact_map)
+              (error, (bdu_handler, contact_map)))
+          ranges (bdu_handler, contact_map)
       in
-      let dynamic = set_mvbdu_handler handler dynamic in
+      let dynamic = set_mvbdu_handler bdu_handler dynamic in
       let kasa_state =
         Remanent_state.set_internal_contact_map Public_data.Medium contact_map
           kasa_state
@@ -3600,15 +3827,14 @@ module Domain = struct
 
   let export_relation_properties_aux ~sort ~smash
       ~show_dep_with_dimmension_higher_than:dim_min decomposition domain_name
-      parameters dynamic error handler_kappa restriction_bdu with_threshold
-      site_correspondence fixpoint_result kasa_state =
+      parameters dynamic error handler_kappa with_threshold site_correspondence
+      fixpoint_result kasa_state =
     let bdu_handler = get_mvbdu_handler dynamic in
     (*convert result to list*)
     let error', bdu_handler, list =
       stabilise_bdu_update_map_gen_decomposition decomposition ~smash
         ~show_dep_with_dimmension_higher_than:dim_min parameters bdu_handler
-        error handler_kappa site_correspondence fixpoint_result restriction_bdu
-        with_threshold
+        error handler_kappa site_correspondence fixpoint_result with_threshold
     in
     let error =
       Exception.check_point Exception.warn parameters error error' __POS__ Exit
@@ -3620,7 +3846,7 @@ module Domain = struct
              (agent_string, agent_type, _, translation) ->
           let error', bdu_handler, current_list =
             Translation_in_natural_language
-            .convert_views_internal_constraints_list
+            .convert_views_internal_constraint_list
               ~show_dep_with_dimmension_higher_than:dim_min parameters
               handler_kappa bdu_handler error agent_string agent_type
               translation current_list
@@ -3636,11 +3862,11 @@ module Domain = struct
       Exception.check_point Exception.warn parameters error error' __POS__ Exit
     in
     (*------------------------------------------------------------------*)
-    let internal_constraints_list =
-      Remanent_state.get_internal_constraints_list kasa_state
+    let internal_constraint_list =
+      Remanent_state.get_internal_constraint_list kasa_state
     in
-    let error, internal_constraints_list =
-      match internal_constraints_list with
+    let error, internal_constraint_list =
+      match internal_constraint_list with
       | None -> Exception.warn parameters error __POS__ Exit []
       | Some l -> error, l
     in
@@ -3654,17 +3880,17 @@ module Domain = struct
       else
         error, current_list
     in
-    let pair_list = (domain_name, current_list) :: internal_constraints_list in
+    let pair_list = (domain_name, current_list) :: internal_constraint_list in
     let kasa_state =
-      Remanent_state.set_internal_constraints_list pair_list kasa_state
+      Remanent_state.set_internal_constraint_list pair_list kasa_state
     in
     let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, kasa_state
 
   let export_relation_properties parameters dynamic error handler_kappa
-      restriction_bdu with_threshold =
+      with_threshold =
     let domain_name = "Views domain - relational properties" in
-    export_relation_properties_aux ~sort:false ~smash:(not with_threshold)
+    export_relation_properties_aux ~sort:false ~smash:true
       ~show_dep_with_dimmension_higher_than:
         (if
            Remanent_parameters
@@ -3674,29 +3900,26 @@ module Domain = struct
          else
            1)
       mvbdu_full_cartesian_decomposition domain_name parameters dynamic error
-      handler_kappa restriction_bdu with_threshold
+      handler_kappa with_threshold
 
   let export_non_relation_properties parameters dynamic error handler_kappa
-      restriction_bdu with_threshold =
+      with_threshold =
     let domain_name = "Views domain - non relational properties" in
-    export_relation_properties_aux ~sort:true ~smash:(not with_threshold)
+    export_relation_properties_aux ~sort:true ~smash:true
       ~show_dep_with_dimmension_higher_than:1 mvbdu_cartesian_abstraction
-      domain_name parameters dynamic error handler_kappa restriction_bdu
-      with_threshold
+      domain_name parameters dynamic error handler_kappa with_threshold
 
-  let export_views_properties_aux parameters error handler_kappa restriction_bdu
+  let export_views_properties_aux parameters error handler_kappa
       site_correspondence fixpoint_result dynamic kasa_state with_threshold =
     (*non relational properties*)
     let error, dynamic, kasa_state =
       export_non_relation_properties parameters dynamic error handler_kappa
-        restriction_bdu with_threshold site_correspondence fixpoint_result
-        kasa_state
+        with_threshold site_correspondence fixpoint_result kasa_state
     in
     (*relational properties*)
     let error, dynamic, kasa_state =
       export_relation_properties parameters dynamic error handler_kappa
-        restriction_bdu with_threshold site_correspondence fixpoint_result
-        kasa_state
+        with_threshold site_correspondence fixpoint_result kasa_state
     in
     error, dynamic, kasa_state
 
@@ -3704,8 +3927,10 @@ module Domain = struct
     let parameters = get_parameter static in
     let handler_kappa = get_kappa_handler static in
     let site_correspondence = get_site_correspondence_array static in
-    let fixpoint_result = get_fixpoint_result dynamic in
-    let og_restriction_bdu = get_restriction_mvbdu static in
+    let error, dynamic, fixpoint_result =
+      get_fixpoint_result_without_working_set_vars parameters error static
+        dynamic
+    in
     let i =
       Ckappa_sig.int_of_guard_parameter
         (Handler.get_nr_guard_parameters handler_kappa)
@@ -3713,12 +3938,10 @@ module Domain = struct
     let error, dynamic, kasa_state =
       if i = 0 then
         export_views_properties_aux parameters error handler_kappa
-          og_restriction_bdu site_correspondence fixpoint_result dynamic
-          kasa_state false
+          site_correspondence fixpoint_result dynamic kasa_state false
       else
         export_views_properties_aux parameters error handler_kappa
-          og_restriction_bdu site_correspondence fixpoint_result dynamic
-          kasa_state true
+          site_correspondence fixpoint_result dynamic kasa_state true
     in
     error, dynamic, kasa_state
 
@@ -3744,8 +3967,12 @@ module Domain = struct
             let error, b1 = Handler.is_reverse parameters error compil i in
             let error, b2 = Handler.has_no_label parameters error compil i in
             let rule = Remanent_state.info_to_rule info in
+            let error, is_permanently_removed =
+              Cckappa_sig.rule_is_permanently_disabled_in_current_working_set
+                parameters error i compil
+            in
             let rule =
-              if b1 && b2 && hide_reverse_rule then
+              if (b1 && b2 && hide_reverse_rule) || is_permanently_removed then
                 Handler.hide rule
               else
                 rule
@@ -3787,18 +4014,71 @@ module Domain = struct
   let stabilize static dynamic error =
     let dim_min = 2 in
     let parameters = get_parameter static in
-    let handler = get_mvbdu_handler dynamic in
     let handler_kappa = get_kappa_handler static in
-    let result = get_fixpoint_result dynamic in
+    let error, dynamic, result =
+      get_fixpoint_result_without_working_set_vars parameters error static
+        dynamic
+    in
+    let bdu_handler = get_mvbdu_handler dynamic in
     let site_correspondence = get_site_correspondence_array static in
-    let error, handler, ranges =
+    let error, bdu_handler, ranges =
       smash_map mvbdu_cartesian_abstraction
-        ~show_dep_with_dimmension_higher_than:dim_min parameters handler error
-        handler_kappa site_correspondence result
+        ~show_dep_with_dimmension_higher_than:dim_min parameters bdu_handler
+        error handler_kappa site_correspondence result
     in
     let dynamic = set_ranges ranges dynamic in
-    error, set_mvbdu_handler handler dynamic, ()
+    error, set_mvbdu_handler bdu_handler dynamic, ()
 
   let get_dead_rules _static _dynamic = Analyzer_headers.dummy_dead_rules
   let get_side_effects _static _dynamic = Analyzer_headers.dummy_side_effects
+
+  let enable_or_disable_rule static dynamic error cc_compil =
+    let error, global_dynamic, global_static_information =
+      Analyzer_headers.set_cc_compil cc_compil static.global_static_information
+        dynamic.global error
+    in
+    let static = { static with global_static_information } in
+    let dynamic =
+      {
+        local =
+          { dynamic.local with fixpoint_result_current_working_set = None };
+        global = global_dynamic;
+      }
+    in
+    error, dynamic, static
+
+  (*type fixpoint_result = Ckappa_sig.Views_bdu.mvbdu AgentCV_map_and_set.Map.t
+
+    type local_dynamic_information = {
+      fixpoint_result: fixpoint_result;
+      fixpoint_result_current_working_set: fixpoint_result option;
+      domain_dynamic_information: Bdu_dynamic_views.bdu_analysis_dynamic;
+      subviews: unit option;
+      ranges:
+        Ckappa_sig.Views_bdu.mvbdu Wrapped_modules.LoggedIntMap.t
+        Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
+        option;
+      separating_edges: (string * string) list Mods.IntMap.t option;
+      transition_system_length: int list option;
+    }*)
+
+  let map_mvbdu_fixpoint_result parameters errors handler f map =
+    AgentCV_map_and_set.Map.map_with_logs parameters errors handler
+      (fun p e h data ->
+        let e, h, data' = f p e h data in
+        e, h, data')
+      map
+
+  let map_mvbdu f errors static dynamic =
+    let parameters = get_parameter static in
+    let handler = get_mvbdu_handler dynamic in
+    let local = get_local_dynamic_information dynamic in
+    let errors, handler, fixpoint_result =
+      map_mvbdu_fixpoint_result parameters errors handler f
+        local.fixpoint_result
+    in
+    let local = { local with fixpoint_result } in
+    let dynamic = set_local_dynamic_information local dynamic in
+    let dynamic = set_mvbdu_handler handler dynamic in
+    errors, (static, dynamic)
 end

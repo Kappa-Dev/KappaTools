@@ -32,6 +32,7 @@ module type Set = sig
   val is_empty : t -> bool
   val singleton : elt -> t
   val is_singleton : t -> bool
+  val of_list : elt list -> t
   val add : elt -> t -> t
 
   val add_with_logs :
@@ -90,7 +91,7 @@ module type Set = sig
   val equal : t -> t -> bool
   val subset : t -> t -> bool
   val iter : (elt -> unit) -> t -> unit
-  val fold : (elt -> 'a -> 'a) -> t -> 'a -> 'a
+  val fold : ?start:elt -> (elt -> 'a -> 'a) -> t -> 'a -> 'a
   val fold_inv : (elt -> 'a -> 'a) -> t -> 'a -> 'a
   val elements : t -> elt list
   val print : Format.formatter -> t -> unit
@@ -259,7 +260,7 @@ module type Map = sig
     with_log_wrap
 
   val iter : (elt -> 'a -> unit) -> 'a t -> unit
-  val fold : (elt -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
+  val fold : ?start:elt -> (elt -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
 
   val fold_with_interruption :
     (elt -> 'a -> 'b -> ('b, 'c) Stop.stop) -> 'a t -> 'b -> ('b, 'c) Stop.stop
@@ -335,6 +336,18 @@ module type Map = sig
 
   val mapi : (elt -> 'a -> 'b) -> 'a t -> 'b t
   val map : ('a -> 'b) -> 'a t -> 'b t
+
+  val map_with_logs :
+    ( 'parameters,
+      'exceptions_caught_and_uncaught,
+      ('parameters ->
+      'exceptions_caught_and_uncaught ->
+      'a ->
+      'exceptions_caught_and_uncaught * 'b) ->
+      'a t ->
+      'exceptions_caught_and_uncaught * 'b t )
+    with_log_wrap
+
   val map2 : ('a -> 'a -> 'a) -> 'a t -> 'a t -> 'a t
   val for_all : (elt -> 'a -> bool) -> 'a t -> bool
   val filter_one : (elt -> 'a -> bool) -> 'a t -> (elt * 'a) option

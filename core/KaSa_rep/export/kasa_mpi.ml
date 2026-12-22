@@ -25,6 +25,8 @@ let gState =
   let compil = Ast.empty_compil in
   ref (init ~compil ())
 
+let gSummary = ref Diff.empty_summary
+
 let send_exception post ?id e =
   let head =
     match id with
@@ -78,8 +80,22 @@ let on_message post text =
   | Some (id, `List [ `String "INIT"; compil ]) ->
     (try
        let compil = Ast.compil_of_json compil in
-       let () = gState := init ~compil () in
+       let state = init ~compil () in
+       let state, summary = summarize_from_ast state in
+       let () = gState := state in
+       let () = gSummary := summary in
        send_response post id `Null
+     with e -> send_exception post ~id e)
+  | Some (id, `List [ `String "PATCH"; file_name; compil ]) ->
+    (try
+       let old_file_name = JsonUtil.to_string file_name in
+       let compil = Ast.compil_of_json compil in
+       let summary = !gSummary in
+       let summary, state = patch ~compil ~old_file_name ~summary !gState in
+       let state, ast = get_compilation state in
+       let () = gState := state in
+       let () = gSummary := summary in
+       send_response post id (Ast.compil_to_json ast)
      with e -> send_exception post ~id e)
   | Some (id, `List [ `String "CONTACT_MAP"; acc ]) ->
     let accuracy_level = Public_data.accuracy_of_json acc in
@@ -201,7 +217,7 @@ let on_message post text =
     let () = gState := state in
     send_response post id transitions
   | Some (id, (`List [ `String "CONSTRAINTS" ] | `String "CONSTRAINTS")) ->
-    let state, out = get_constraints_list !gState in
+    let state, out = get_constraint_list !gState in
     let () = gState := state in
     send_response post id out
   | Some (id, `List [ `String "POLYMERS"; acc_cm ]) ->
@@ -212,6 +228,19 @@ let on_message post text =
     in
     let () = gState := state in
     send_response post id out
+  | Some
+      ( id,
+        ( `List [ `String "WORKING_SET_ELEMENTS" ]
+        | `String "WORKING_SET_ELEMENTS" ) ) ->
+    let state, out = get_working_set_elements !gState in
+    let () = gState := state in
+    send_response post id out
+  | Some (id, `List [ `String "RULE_ENABLE_OR_DISABLE"; rule_id; enable ]) ->
+    let rule_id = JsonUtil.to_int rule_id in
+    let enable = JsonUtil.to_bool enable in
+    let state = enable_or_disable_rule !gState rule_id enable in
+    let () = gState := state in
+    send_response post id `Null
   | Some (id, `List [ `String "POLYMERS"; acc_cm; acc_scc ]) ->
     let accuracy_level_cm = Public_data.accuracy_of_json acc_cm in
     let accuracy_level_scc = Public_data.accuracy_of_json acc_scc in

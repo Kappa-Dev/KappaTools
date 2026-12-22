@@ -26,12 +26,18 @@ end
 
 class type virtual manager_model = object
   method virtual is_running : bool
-  method secret_project_parse : Ast.parsing_compil result Lwt.t
+
+  method secret_project_parse :
+    bool -> (Ast.parsing_compil * string option) result Lwt.t
+  (*the string is Some filename if the returned parsing_compil represents only the current chapter*)
+
   method project_overwrite : string -> Ast.parsing_compil -> unit result Lwt.t
+  method project_overwrite_ast : Ast.parsing_compil -> unit result Lwt.t
   method file_catalog : Kfiles.catalog_item list result Lwt.t
   method file_create : int -> string -> string -> unit result Lwt.t
   method file_get : string -> (string * int) result Lwt.t
   method file_update : string -> string -> unit result Lwt.t
+  method file_update_ws : string option -> unit result Lwt.t
   method file_move : int -> string -> unit result Lwt.t
   method file_delete : string -> unit result Lwt.t
 end
@@ -103,6 +109,9 @@ class type manager_static_analysis = object
   method init_static_analyser_raw : string -> unit result Lwt.t
   (** The string has to be the json corresponding to an [Ast.parsing_compil] *)
 
+  method patch_static_analyser :
+    string -> Ast.parsing_compil -> Ast.parsing_compil result Lwt.t
+
   method get_contact_map :
     Public_data.accuracy_level option -> Yojson.Basic.t result Lwt.t
 
@@ -149,10 +158,10 @@ class type manager_static_analysis = object
   method get_conditionally_dead_rules :
     Public_data.rule_deadness_conditions result Lwt.t
 
-  method get_dead_agents : Public_data.dead_agents result Lwt.t
+  method get_dead_agents : (int, int) Public_data.dead_agents result Lwt.t
 
   method get_conditionally_dead_agents :
-    Public_data.agent_deadness_conditions result Lwt.t
+    (int, int) Public_data.agent_deadness_conditions result Lwt.t
 
   method get_non_weakly_reversible_transitions :
     Public_data.separating_transitions result Lwt.t
@@ -166,6 +175,11 @@ class type manager_static_analysis = object
     (Public_data.accuracy_level * Public_data.accuracy_level * Public_data.scc)
     result
     Lwt.t
+
+  method get_working_set_elements :
+    Public_data.working_set_elements result Lwt.t
+
+  method enable_or_disable_rule : int -> bool -> unit result Lwt.t
 end
 
 class type virtual manager_stories = object
@@ -195,6 +209,7 @@ class type concrete_manager = object
   method project_parse :
     patternSharing:Pattern.sharing_level ->
     (string * Nbr.t) list ->
+    bool ->
     unit result Lwt.t
 
   method get_influence_map_node_at :

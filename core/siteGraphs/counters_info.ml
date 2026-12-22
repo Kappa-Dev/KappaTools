@@ -270,3 +270,60 @@ let get_conversion_info ?except c =
          (Loc.annot_with_dummy
             "internal error: conversion applyied to an original counter"))
   | From_clte_elimination counter_conversion -> counter_conversion
+
+let rename_pos_conversion_info rename conversion_info =
+  {
+    from_sig_name = Loc.rename_pos_flat rename conversion_info.from_sig_name;
+    convert_value = conversion_info.convert_value;
+    convert_delta = conversion_info.convert_delta;
+  }
+
+let rename_pos_origin rename origin =
+  match origin with
+  | From_original_ast -> From_original_ast
+  | From_clte_elimination conversion_info ->
+    From_clte_elimination (rename_pos_conversion_info rename conversion_info)
+
+let rename_pos_counter_sig rename counter_sig =
+  {
+    counter_sig with
+    counter_sig_name = Loc.rename_pos_flat rename counter_sig.counter_sig_name;
+    counter_sig_min =
+      Loc.rename_pos_opt Loc.rename_pos_flat rename counter_sig.counter_sig_min;
+    counter_sig_max =
+      Loc.rename_pos_opt Loc.rename_pos_flat rename counter_sig.counter_sig_max;
+    counter_sig_visible =
+      rename_pos_origin rename counter_sig.counter_sig_visible;
+  }
+
+let diff_pos_conversion_info c c' =
+  Loc.diff_pos_annoted Loc.diff_pos_flat c.from_sig_name c'.from_sig_name
+
+let diff_pos_origin origin origin' l =
+  match origin, origin' with
+  | From_original_ast, From_original_ast -> l
+  | From_clte_elimination c, From_clte_elimination c' ->
+    diff_pos_conversion_info c c' l
+  | From_original_ast, From_clte_elimination _
+  | From_clte_elimination _, From_original_ast ->
+    assert false
+
+let diff_pos_counter_sig a b l =
+  diff_pos_origin a.counter_sig_visible b.counter_sig_visible
+    (Loc.diff_pos_opt Loc.diff_pos_flat a.counter_sig_min b.counter_sig_min
+       (Loc.diff_pos_opt Loc.diff_pos_flat a.counter_sig_max b.counter_sig_max
+          (Loc.diff_pos_flat a.counter_sig_name b.counter_sig_name l)))
+
+let fold_pos_conversion_info f c =
+  Loc.fold_pos_annoted Loc.fold_pos_flat f c.from_sig_name
+
+let fold_pos_origin f origin l =
+  match origin with
+  | From_original_ast -> l
+  | From_clte_elimination c -> fold_pos_conversion_info f c l
+
+let fold_pos_counter_sig f a l =
+  fold_pos_origin f a.counter_sig_visible
+    (Loc.fold_pos_opt Loc.fold_pos_flat f a.counter_sig_min
+       (Loc.fold_pos_opt Loc.fold_pos_flat f a.counter_sig_max
+          (Loc.fold_pos_flat f a.counter_sig_name l)))

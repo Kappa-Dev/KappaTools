@@ -13,7 +13,9 @@ type preprocessed_ast = {
   cflowFile: string option;
   ast_compiled_data: LKappa_compiler.ast_compiled_data;
   overwrite_init:
-    (LKappa.rule_mixture, Raw_mixture.t, int) Ast.init_statement list option;
+    (int option * (LKappa.rule_mixture, Raw_mixture.t, int) Ast.init_statement)
+    list
+    option;
   overwrite_t0: float option;
 }
 
@@ -42,7 +44,12 @@ val get_compilation :
   compilation_result
 
 val get_ast_from_list_of_files :
-  Ast.syntax_version -> string list -> Ast.parsing_compil
+  current_chapter:string list ->
+  rules_in_ws:int list ->
+  removed_rules:int list ->
+  Ast.syntax_version ->
+  string list ->
+  Ast.parsing_compil
 
 val get_ast_from_cli_args : Run_cli_args.t -> Ast.parsing_compil
 

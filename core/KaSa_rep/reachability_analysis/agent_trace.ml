@@ -81,6 +81,24 @@ let mvbdu_of_reverse_order_association_list asso =
   mvbdu_of_association_list_gen
     Ckappa_sig.Views_intbdu.build_reverse_sorted_association_list asso
 
+(*The results about the boolean parameters from the reachability analysis are ignored by the agent_trace analysis.*)
+let project_bdu_abstract_away_guard_parameters bdu nr_guard_parameters nsites =
+  let guard_parameter_list =
+    List.map
+      (fun x ->
+        Ckappa_sig.site_name_of_int
+          (Ckappa_sig.int_of_mvbdu_var (Ckappa_sig.mvbdu_var_of_guard x nsites)))
+      (Ckappa_sig.get_list_of_guard_parameters nr_guard_parameters)
+  in
+  (*project bdu to abstract away the guard parameters*)
+  let renamed_list =
+    Ckappa_sig.Views_intbdu.build_variables_list guard_parameter_list
+  in
+  let bdu_proj_guard =
+    Ckappa_sig.Views_intbdu.mvbdu_project_abstract_away bdu renamed_list
+  in
+  bdu_proj_guard
+
 let empty_transition_system title agent_string agent_name =
   {
     title;
@@ -160,7 +178,7 @@ let string_key_of_asso list =
   let hash = hash_of_association_list list in
   Printf.sprintf "Node_%i" hash
 
-let string_label_of_asso parameters error handler_kappa transition_system list =
+let string_label_of_asso parameters error kappa_handler transition_system list =
   let string = transition_system.agent_string ^ "(" in
   let error, string, _ =
     List.fold_left
@@ -172,7 +190,7 @@ let string_label_of_asso parameters error handler_kappa transition_system list =
             string
         in
         let error', site_string =
-          Handler.string_of_site parameters error handler_kappa ~state
+          Handler.string_of_site parameters error kappa_handler ~state
             transition_system.agent_type site_type
         in
         let error =
@@ -184,21 +202,17 @@ let string_label_of_asso parameters error handler_kappa transition_system list =
   in
   error, string ^ ")"
 
-let dump_mvbdu logger parameters error handler_kappa transition_system mvbdu =
+let dump_mvbdu logger parameters error kappa_handler transition_system mvbdu =
   let error, list = build_asso_of_mvbdu parameters error mvbdu in
   let key = string_key_of_asso list in
   let error, label =
-    string_label_of_asso parameters error handler_kappa transition_system list
+    string_label_of_asso parameters error kappa_handler transition_system list
   in
   let () =
     Graph_loggers.print_node logger key
       ~directives:[ Graph_loggers_sig.Label label ]
   in
   error
-
-let add_node_from_mvbdu _parameters _handler_kappa error _agent_type
-    _agent_string mvbdu transition_system =
-  error, { transition_system with nodes = mvbdu :: transition_system.nodes }
 
 let bdu_of_view parameters error test =
   let mvbdu_false = Ckappa_sig.Views_intbdu.mvbdu_false () in
@@ -379,7 +393,7 @@ let empty_rule parameters error _r_id rule =
   else
     error, b
 
-let build_support parameters error handler rules dead_rules =
+let build_support parameters error kappa_handler rules dead_rules =
   Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold parameters error
     (fun parameters error r_id rule (map, creation, degradation) ->
       let error, b = dead_rules parameters error r_id in
@@ -390,7 +404,9 @@ let build_support parameters error handler rules dead_rules =
         Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold
           parameters error
           (fun parameters error ag_id _ (map, creation, degradation) ->
-            match compute_full_support parameters error handler ag_id rule with
+            match
+              compute_full_support parameters error kappa_handler ag_id rule
+            with
             | error, Nil -> error, (map, creation, degradation)
             | error, Creation (agent_name, _, asso) ->
               let error', old_list =
@@ -501,8 +517,11 @@ let smash_side_effect parameters error static dead_rules =
         let error, new_asso =
           Ckappa_sig.Rule_map_and_set.Set.add parameters error rule_id old_asso
         in
-        Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.set parameters
-          error agent_name new_asso map
+        let error, map =
+          Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.set parameters
+            error agent_name new_asso map
+        in
+        error, map
       ))
     (Analyzer_headers.get_potential_side_effects static)
     (error, init)
@@ -934,13 +953,12 @@ let reduce_subframes transition_system =
         transition_system.subframe;
   }
 
-let print logger parameters compil handler_kappa handler error transition_system
-    =
+let print logger parameters compil kappa_handler error transition_system =
   let () = Graph_loggers.print_graph_preamble logger transition_system.title in
   (* nodes -> Initial *)
-  let error, handler =
+  let error =
     List.fold_left
-      (fun (error, handler) (mvbdu, _label) ->
+      (fun error (mvbdu, _label) ->
         let error, key = hash_of_mvbdu parameters error mvbdu in
         let () =
           Graph_loggers.print_node logger
@@ -953,13 +971,13 @@ let print logger parameters compil handler_kappa handler error transition_system
                 Graph_loggers_sig.Label "";
               ]
         in
-        error, handler)
-      (error, handler) transition_system.nodes_creation
+        error)
+      error transition_system.nodes_creation
   in
   (* nodes -> final *)
-  let error, handler =
+  let error =
     List.fold_left
-      (fun (error, handler) (mvbdu, _label) ->
+      (fun error (mvbdu, _label) ->
         let error, key = hash_of_mvbdu parameters error mvbdu in
         let () =
           Graph_loggers.print_node logger
@@ -972,20 +990,20 @@ let print logger parameters compil handler_kappa handler error transition_system
                 Graph_loggers_sig.Label "";
               ]
         in
-        error, handler)
-      (error, handler) transition_system.nodes_degradation
+        error)
+      error transition_system.nodes_degradation
   in
   (* nodes -> regular *)
   let error =
     List.fold_left
       (fun error ->
-        dump_mvbdu logger parameters error handler_kappa transition_system)
+        dump_mvbdu logger parameters error kappa_handler transition_system)
       error transition_system.nodes
   in
   (* edges  *)
-  let error, handler =
+  let error =
     List.fold_left
-      (fun (error, handler) (q, label, q') ->
+      (fun error (q, label, q') ->
         let error, key = hash_of_mvbdu parameters error q in
         let error, key' = hash_of_mvbdu parameters error q' in
         let error, rule_name =
@@ -1005,12 +1023,12 @@ let print logger parameters compil handler_kappa handler error transition_system
             ("Node_" ^ string_of_int key')
             ~directives:[ Graph_loggers_sig.Label rule_name ]
         in
-        error, handler)
-      (error, handler) transition_system.edges
+        error)
+      error transition_system.edges
   in
-  let error, _ =
+  let error =
     List.fold_left
-      (fun (error, handler) (q, label) ->
+      (fun error (q, label) ->
         let error, key = hash_of_mvbdu parameters error q in
         let error, rule_name =
           if Remanent_parameters.get_show_rule_names_in_local_traces parameters
@@ -1029,12 +1047,12 @@ let print logger parameters compil handler_kappa handler error transition_system
             ("Node_" ^ string_of_int key)
             ~directives:[ Graph_loggers_sig.Label rule_name ]
         in
-        error, handler)
-      (error, handler) transition_system.nodes_creation
+        error)
+      error transition_system.nodes_creation
   in
-  let error, _ =
+  let error =
     List.fold_left
-      (fun (error, handler) (q, label) ->
+      (fun error (q, label) ->
         let error, key = hash_of_mvbdu parameters error q in
         let error, rule_name =
           if Remanent_parameters.get_show_rule_names_in_local_traces parameters
@@ -1053,8 +1071,8 @@ let print logger parameters compil handler_kappa handler error transition_system
             ("Final_" ^ string_of_int key)
             ~directives:[ Graph_loggers_sig.Label rule_name ]
         in
-        error, handler)
-      (error, handler) transition_system.nodes_degradation
+        error)
+      error transition_system.nodes_degradation
   in
   let () =
     Mods.IntMap.iter
@@ -1085,22 +1103,22 @@ let add_bridge (a, b, c) set =
   let old = Mods.IntMap.find_default [] b set in
   Mods.IntMap.add b ((a, c) :: old) set
 
-let agent_trace parameters log_info error dead_rules handler static
-    handler_kappa compil output =
+let agent_trace parameters log_info error dead_rules bdu_handler static
+    kappa_handler compil output =
   let transition_system_length = [] in
   let bridges = empty_bridge_set in
   let error, low = Graphs.Nodearray.create parameters error 1 in
   let error, pre = Graphs.Nodearray.create parameters error 1 in
   let error, on_stack = Graphs.Nodearray.create parameters error 1 in
   let error, scc = Graphs.Nodearray.create parameters error 1 in
-  let () = Ckappa_sig.Views_intbdu.import_handler handler in
   let rules = compil.Cckappa_sig.rules in
   let init = compil.Cckappa_sig.init in
+  let () = Ckappa_sig.Views_intbdu.import_handler bdu_handler in
   let error, side_effects =
     smash_side_effect parameters error static dead_rules
   in
   let error, (support, creation, degradation) =
-    build_support parameters error handler_kappa rules dead_rules
+    build_support parameters error kappa_handler rules dead_rules
   in
   let error, init =
     Int_storage.Nearly_inf_Imperatif.fold parameters error
@@ -1151,7 +1169,7 @@ let agent_trace parameters log_info error dead_rules handler static
             error LabelMap.empty agent_type degradation
         in
         let error', agent_string =
-          try Handler.string_of_agent parameters error handler_kappa agent_type
+          try Handler.string_of_agent parameters error kappa_handler agent_type
           with _ ->
             Exception.warn parameters error __POS__ Exit
               (Ckappa_sig.string_of_agent_name agent_type)
@@ -1171,6 +1189,14 @@ let agent_trace parameters log_info error dead_rules handler static
                    transition_system_length,
                    log_info ) ) ->
             try
+              let nr_guard_parameters =
+                Handler.get_nr_guard_parameters kappa_handler
+              in
+              let nsites = Handler.get_nsites kappa_handler in
+              let mvbdu =
+                project_bdu_abstract_away_guard_parameters mvbdu
+                  nr_guard_parameters nsites
+              in
               let sites =
                 Ckappa_sig.Views_intbdu.variables_list_of_mvbdu mvbdu
               in
@@ -1305,7 +1331,7 @@ let agent_trace parameters log_info error dead_rules handler static
                   (fun (error, string) site ->
                     let error, site_string =
                       Handler.string_of_site_in_file_name parameters error
-                        handler_kappa agent_type site
+                        kappa_handler agent_type site
                     in
                     error, string ^ "." ^ site_string)
                   ( error,
@@ -1460,7 +1486,7 @@ let agent_trace parameters log_info error dead_rules handler static
                   in
                   let logger = Graph_loggers_sig.extend_logger logger in
                   let error =
-                    print logger parameters compil handler_kappa () error
+                    print logger parameters compil kappa_handler error
                       transition_system
                   in
                   let _ = close_out fic in
@@ -1476,7 +1502,7 @@ let agent_trace parameters log_info error dead_rules handler static
                       build_asso_of_mvbdu parameters error mvbdu
                     in
                     let error, label =
-                      string_label_of_asso parameters error handler_kappa
+                      string_label_of_asso parameters error kappa_handler
                         transition_system list
                     in
                     let node = Graphs.node_of_int node in
@@ -1577,5 +1603,5 @@ let agent_trace parameters log_info error dead_rules handler static
   match Ckappa_sig.Views_intbdu.export_handler error with
   | error, Some h -> error, log_info, h, bridges, transition_system_length
   | error, None ->
-    let error, h = Exception.warn parameters error __POS__ Exit handler in
+    let error, h = Exception.warn parameters error __POS__ Exit bdu_handler in
     error, log_info, h, bridges, transition_system_length

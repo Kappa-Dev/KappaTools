@@ -434,6 +434,11 @@ let options =
         "prompt CPU time and various datas",
         [ debug, 5 ],
         Expert );
+      ( "--do-restart-fixpoint-iterations",
+        Bool Config.do_restart_fixpoint_iterations,
+        "if false -> do not restart itterations in incremental analysis",
+        [],
+        Hidden );
       ( "--backdoor-dump-nbr-rules",
         Bool Config.backdoor_nbr_of_rules,
         "dump the number of rules",
@@ -494,13 +499,30 @@ let options =
         "select the directory for the file to dump backdoor information",
         [],
         Hidden );
+      ( "--rules-in-working-set",
+        Int_list Config.rules_in_working_set,
+        "comma-separated list of rule indexes that should be added in the \
+         working set",
+        [],
+        Hidden );
+      ( "--current-chapter",
+        String_list Config.current_chapter,
+        "list of files whose rules are all added to the working set",
+        [],
+        Expert );
+      ( "--remove-rules",
+        Int_list Config.rules_to_remove,
+        "comma-separated list of rule indexes that should be removed from the \
+         model",
+        [],
+        Hidden );
     ]
 
-let get_option error =
+let get_option ?(is_a_patch = false) error =
   let title = Version.version_kasa_full_name in
   let () = SuperargTk.parse ~title options FileNames.input in
   let parameters =
     Remanent_parameters.get_parameters ~called_from:Remanent_parameters_sig.KaSa
-      ()
+      ~is_a_patch ()
   in
   error, parameters, !FileNames.input

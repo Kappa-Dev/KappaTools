@@ -11,8 +11,8 @@
   * en Automatique.  All rights reserved.  This file is distributed
   * under the terms of the GNU Library General Public License *)
 
-let warn parameters mh pos exn default =
-  Exception.warn parameters mh pos exn default
+let warn ?to_ui ?message parameters mh pos exn default =
+  Exception.warn ?to_ui ?message parameters mh pos exn default
 
 (****************************************************************)
 (*module signatures*)
@@ -23,17 +23,20 @@ functor
   ->
   struct
     type state =
-      ( Reachability.static_information,
+      ( Analyzer_headers.global_static_information,
+        Reachability.static_information,
         Reachability.dynamic_information )
       Remanent_state.state
 
     type contact_map = Public_data.contact_map
     type ctmc_flow = Remanent_state.flow
     type ode_flow = Ode_fragmentation_type.ode_frag
+    type compilation = Ast.parsing_compil
     type c_compilation = Cckappa_sig.compil
 
     type reachability_analysis =
-      ( Reachability.static_information,
+      ( Analyzer_headers.global_static_information,
+        Reachability.static_information,
         Reachability.dynamic_information )
       Remanent_state.reachability_result
 
@@ -47,7 +50,7 @@ functor
       Remanent_state.bidirectional_influence_map
 
     type handler = Cckappa_sig.kappa_handler
-    type internal_constraints_list = Remanent_state.internal_constraints_list
+    type internal_constraint_list = Remanent_state.internal_constraint_list
 
     module AgentProj =
       Map_wrapper.Proj
@@ -67,10 +70,12 @@ functor
     (******************************************************************)
     (*operations of module signatures*)
 
-    let init ?compil ~called_from () =
+    let init ?compil ?files ?(is_a_patch = false) ~called_from () =
       match compil with
       | Some compil ->
-        let parameters = Remanent_parameters.get_parameters ~called_from () in
+        let parameters =
+          Remanent_parameters.get_parameters ~called_from ~is_a_patch ()
+        in
         let state =
           Remanent_state.create_state parameters (Remanent_state.Compil compil)
         in
@@ -80,7 +85,13 @@ functor
         | Remanent_parameters_sig.Internalised | Remanent_parameters_sig.Server
         | Remanent_parameters_sig.KaSim | Remanent_parameters_sig.KaSa ->
           let errors = Exception.empty_exceptions_caught_and_uncaught in
-          let errors, parameters, files = Get_option.get_option errors in
+          let errors, parameters, files =
+            match files with
+            | None -> Get_option.get_option ~is_a_patch errors
+            | Some x ->
+              let a, b, _ = Get_option.get_option ~is_a_patch errors in
+              a, b, x
+          in
           let log = Remanent_parameters.get_logger parameters in
           let _ =
             Loggers.fprintf log "%s"
@@ -108,7 +119,7 @@ functor
       | Remanent_parameters_sig.KaSa -> true
 
     let compute_show_title do_we_show_title log_title state =
-      let parameters = Remanent_state.get_parameters state in
+      let parameters = get_parameters state in
       if do_we_show_title parameters then (
         match log_title with
         | None -> ()
@@ -131,9 +142,10 @@ functor
     let get_gen ?debug_mode ?dump_result ?stack_title ?do_we_show_title
         ?log_title ?log_main_title ?log_prefix ?phase ?int ?dump get compute
         state =
+      let parameters = get_parameters state in
       let debug_mode =
         match debug_mode with
-        | None | Some false -> false
+        | None | Some false -> Remanent_parameters.get_trace parameters
         | Some true -> true
       in
       let dump_result =
@@ -154,7 +166,6 @@ functor
       (*------------------------------------------------------*)
       match get state with
       | None ->
-        let parameters = Remanent_state.get_parameters state in
         let parameters' =
           Remanent_parameters.update_call_stack parameters debug_mode
             stack_title
@@ -206,37 +217,53 @@ functor
       Remanent_state.set_errors Exception.empty_exceptions_caught_and_uncaught
         state
 
-    let compute_env_init show_title
-        (state :
-          ( Reachability.static_information,
-            Reachability.dynamic_information )
-          Remanent_state.state) =
+    let compute_env_init show_title (state : state) =
+      let parameters = get_parameters state in
       match Remanent_state.get_init state with
       | Remanent_state.Compil _ -> state, None, None, None
       | Remanent_state.Files files ->
         let () = show_title state in
         let cli = Run_cli_args.default in
         let syntax_version =
-          Remanent_parameters.get_syntax_version
-            (Remanent_state.get_parameters state)
+          Remanent_parameters.get_syntax_version parameters
+        in
+        let rules_in_working_set =
+          Remanent_parameters.get_rules_in_working_set parameters
+        in
+        let rules_to_remove =
+          Remanent_parameters.get_rules_to_remove parameters
+        in
+        let current_chapter_files =
+          Remanent_parameters.get_current_chapter parameters
         in
         let () = cli.Run_cli_args.syntaxVersion <- syntax_version in
         let () = cli.Run_cli_args.inputKappaFileNames <- files in
-        let compilation_result : Cli_init.compilation_result =
-          Cli_init.get_compilation
-            ~warning:(fun ~pos:_ _msg -> ())
-            ~debug_mode:false cli
+        let () = cli.Run_cli_args.currentChapter <- current_chapter_files in
+        let () =
+          cli.Run_cli_args.rules_in_working_set <- rules_in_working_set
         in
-        let state =
-          Remanent_state.set_init_state compilation_result.init_l
-            (Remanent_state.set_env (Some compilation_result.env)
-               (Remanent_state.set_contact_map_int
-                  (Some compilation_result.contact_map) state))
-        in
-        ( state,
-          Some (compilation_result.env : Model.t),
-          Some compilation_result.init_l,
-          Some compilation_result.contact_map )
+        let () = cli.Run_cli_args.rules_to_remove <- rules_to_remove in
+        (try
+           let compilation_result : Cli_init.compilation_result =
+             Cli_init.get_compilation
+               ~warning:(fun ~pos:_ _msg -> ())
+               ~debug_mode:false cli
+           in
+           let state =
+             Remanent_state.set_init_state compilation_result.init_l
+               (Remanent_state.set_env (Some compilation_result.env)
+                  (Remanent_state.set_contact_map_int
+                     (Some compilation_result.contact_map) state))
+           in
+           ( state,
+             Some (compilation_result.env : Model.t),
+             Some compilation_result.init_l,
+             Some compilation_result.contact_map )
+         with exn ->
+           let errors = Remanent_state.get_errors state in
+           let errors, () = Exception.warn parameters errors __POS__ exn () in
+           let state = Remanent_state.set_errors errors state in
+           state, None, None, None)
 
     let compute_env show_title state =
       let state, env, _, _ = compute_env_init show_title state in
@@ -261,13 +288,38 @@ functor
     let compute_compilation show_title state =
       let parameters = get_parameters state in
       let syntax_version = Remanent_parameters.get_syntax_version parameters in
-      let compil =
+      let removed_rules = Remanent_parameters.get_rules_to_remove parameters in
+      let is_a_patch = Remanent_parameters.get_is_a_patch parameters in
+      let current_chapter =
+        Remanent_parameters.get_current_chapter parameters
+      in
+      let rules_in_ws =
+        Remanent_parameters.get_rules_in_working_set parameters
+      in
+      let errors = Remanent_state.get_errors state in
+      let errors, compil =
         match Remanent_state.get_init state with
-        | Remanent_state.Compil compil -> compil
+        | Remanent_state.Compil compil -> errors, compil
         | Remanent_state.Files files ->
           let () = show_title state in
-          Cli_init.get_ast_from_list_of_files syntax_version files
+          (try
+             if is_a_patch then
+               ( errors,
+                 Cli_init.get_ast_from_list_of_files ~current_chapter:files
+                   ~rules_in_ws:[] ~removed_rules:[] syntax_version [] )
+             else
+               ( errors,
+                 Cli_init.get_ast_from_list_of_files ~current_chapter
+                   ~rules_in_ws ~removed_rules syntax_version files )
+           with exn ->
+             let errors, () =
+               Exception.warn parameters errors ~message:"Ill-formed model"
+                 __POS__ exn ()
+             in
+             let () = raise exn in
+             errors, Ast.empty_compil)
       in
+      let state = Remanent_state.set_errors errors state in
       let state = Remanent_state.set_compilation compil state in
       state, compil
 
@@ -487,6 +539,35 @@ functor
 
     (******************************************************************)
 
+    let status (a, b, c, d) ?dynamic error state =
+      let parameters = Remanent_state.get_parameters state in
+      let error, i' =
+        match dynamic with
+        | None -> error, None
+        | Some dynamic ->
+          let mvbdu_handler' = Reachability.get_bdu_handler dynamic in
+          let error, _mvbdu_handler, i' =
+            Ckappa_sig.Views_bdu.last_entry parameters mvbdu_handler' error ()
+          in
+          error, Some i'
+      in
+      let mvbdu_handler = Remanent_state.get_bdu_handler state in
+      let error, _mvbdu_handler, i =
+        Ckappa_sig.Views_bdu.last_entry parameters mvbdu_handler error ()
+      in
+      let () =
+        Loggers.fprintf
+          (Remanent_parameters.get_logger parameters)
+          "%s.%i.%i.%i -> %i%s" a b c d i
+          (match i' with
+          | None -> ""
+          | Some i -> Format.sprintf "/%i" i)
+      in
+      let () =
+        Loggers.print_newline (Remanent_parameters.get_logger parameters)
+      in
+      error
+
     let convert_label a =
       if a < 0 then
         Public_data.Side_effect (-(a + 1))
@@ -527,6 +608,18 @@ functor
     (******************************************************************)
     (*Reachability*)
     (******************************************************************)
+    let set_reachability_result (static, dynamic) state =
+      let bdu_handler = Reachability.get_bdu_handler dynamic in
+      let state = Remanent_state.set_bdu_handler bdu_handler state in
+      Remanent_state.set_reachability_result (static, dynamic) state
+
+    let reachability_export global static dynamic error state =
+      let bdu_handler = Reachability.get_bdu_handler dynamic in
+      let state = Remanent_state.set_bdu_handler bdu_handler state in
+      let error, state =
+        Reachability.export global static dynamic error state
+      in
+      Remanent_state.set_errors error state
 
     let compute_reachability_result show_title state =
       let state, c_compil = get_c_compilation state in
@@ -536,23 +629,56 @@ functor
       let log_info = Remanent_state.get_log_info state in
       let parameters = Remanent_state.get_parameters state in
       let error = Remanent_state.get_errors state in
-      let error, log_info, static, dynamic =
+      let error, log_info, (global, static), dynamic =
         Reachability.main parameters log_info error bdu_handler c_compil handler
       in
-      let error, dynamic, state =
-        Reachability.export static dynamic error state
-      in
+      (* dump the result *)
+      let state = reachability_export global static dynamic error state in
+      let bdu_handler = Reachability.get_bdu_handler dynamic in
+      let state = Remanent_state.set_bdu_handler bdu_handler state in
       let state = Remanent_state.set_errors error state in
       let state = Remanent_state.set_log_info log_info state in
-      let state = Remanent_state.set_bdu_handler bdu_handler state in
-      let state =
-        Remanent_state.set_reachability_result (static, dynamic) state
+      state, ((global, static), dynamic)
+
+    let update_reachability_result ?do_not_restart_fixpoint_computation
+        show_title new_indexs state =
+      let state, c_compil = get_c_compilation state in
+      let state, handler = get_handler state in
+      let () = show_title state in
+      let bdu_handler = Remanent_state.get_bdu_handler state in
+      let log_info = Remanent_state.get_log_info state in
+      let parameters = Remanent_state.get_parameters state in
+      let error = Remanent_state.get_errors state in
+      let error, log_info, (global, static), dynamic =
+        Reachability.update_main ?do_not_restart_fixpoint_computation parameters
+          log_info error bdu_handler c_compil handler new_indexs state
       in
-      state, (static, dynamic)
+      let error, dynamic, static =
+        Reachability.enable_or_disable_rule static dynamic error c_compil
+      in
+      let state = Remanent_state.reset_reachability_memoized_values state in
+      let state = reachability_export global static dynamic error state in
+      let state = Remanent_state.set_log_info log_info state in
+      state, ((global, static), dynamic)
 
     let get_reachability_analysis =
       get_gen ~log_title:"Reachability analysis"
-        Remanent_state.get_reachability_result compute_reachability_result
+        (fun state ->
+          if Remanent_state.is_reachability_result_available state then
+            Remanent_state.get_reachability_result state
+          else
+            None)
+        compute_reachability_result
+
+    let output_reachability_result state =
+      let error = Remanent_state.get_errors state in
+      let parameters = Remanent_state.get_parameters state in
+      let log = Remanent_parameters.get_logger parameters in
+      let state, (static, dynamic) = get_reachability_analysis state in
+      let error, dynamic = Reachability.print (snd static) dynamic error log in
+      let state = set_reachability_result (static, dynamic) state in
+      let state = Remanent_state.set_errors error state in
+      state
 
     (******************************************************************)
     (*ODE flows*)
@@ -621,10 +747,18 @@ functor
     let flattened_id_of_short_node_opt state short_node_opt =
       let parameters = get_parameters state in
       let error = get_errors state in
+      let state, nrules = nrules state in
+      let state, nvars = nvars state in
       let error, (state, flattened_id) =
         match short_node_opt with
         | Some short_node -> error, flattened_id_of_short_node state short_node
-        | None -> Exception.warn parameters error __POS__ Exit (state, 0)
+        | None ->
+          if nrules = 0 && nvars = 0 then
+            Exception.warn ~to_ui:true
+              ~message:"there is no node in the influence map yet" parameters
+              error __POS__ Exit (state, 0)
+          else
+            Exception.warn parameters error __POS__ Exit (state, 0)
       in
       let state = set_errors error state in
       state, flattened_id
@@ -643,7 +777,11 @@ functor
               (Ckappa_sig.rule_id_of_int flattened_id)
           in
           error, Some refined_id
-        ) else
+        ) else if nvars = 0 && nrules = 0 then
+          Exception.warn ~to_ui:true
+            ~message:"there is no node in the influence map yet" parameters
+            error __POS__ Exit None
+        else
           Exception.warn parameters error __POS__ Exit None
       in
       let state = set_errors error state in
@@ -905,7 +1043,7 @@ functor
         "Rule " ^ rule i (*(string_of_int i.Public_data.rule_id)*)
       | Public_data.Var i -> "Var " ^ var i
     (*string_of_int i.Public_data.var_id)
-                                        *)
+      *)
 
     let string_of_short_influence_node =
       string_of_influence_node string_of_int string_of_int
@@ -981,16 +1119,14 @@ functor
       in
       let (error, dynamic), wake_up_map =
         Algebraic_construction.filter_influence_high maybe_reachable parameters
-          handler error compil static dynamic wake_up_map true
+          handler error compil (snd static) dynamic wake_up_map true
       in
       let (error, dynamic), inhibition_map =
         Algebraic_construction.filter_influence_high maybe_reachable parameters
-          handler error compil static dynamic inhibition_map false
+          handler error compil (snd static) dynamic inhibition_map false
       in
       let state = Remanent_state.set_errors error state in
-      let state =
-        Remanent_state.set_reachability_result (static, dynamic) state
-      in
+      let state = set_reachability_result (static, dynamic) state in
       let state =
         Remanent_state.set_internal_influence_map Public_data.High
           (nodes, wake_up_map, inhibition_map)
@@ -1040,14 +1176,8 @@ functor
 
     let compute_map_gen
         (get :
-          ?accuracy_level:Public_data.accuracy_level ->
-          ( Reachability.static_information,
-            Reachability.dynamic_information )
-          Remanent_state.state ->
-          ( Reachability.static_information,
-            Reachability.dynamic_information )
-          Remanent_state.state
-          * 'a) store convert ?(accuracy_level = Public_data.Low)
+          ?accuracy_level:Public_data.accuracy_level -> state -> state * 'a)
+        store convert ?(accuracy_level = Public_data.Low)
         ?(do_we_show_title = fun _ -> true) ?log_title state =
       let show_title =
         match log_title with
@@ -1258,7 +1388,18 @@ functor
         Remanent_state.get_internal_contact_map Public_data.Medium state
       with
       | Some map -> state, map
-      | None -> assert false
+      | None ->
+        let parameters = Remanent_state.get_parameters state in
+        let errors = Remanent_state.get_errors state in
+        let errors, map =
+          warn ~to_ui:true
+            ~message:
+              "Reachability analysis has not filled the intermediary contact \
+               map"
+            parameters errors __POS__ Exit Preprocess.init_contact_map
+        in
+        let state = set_errors errors state in
+        state, map
 
     let get_intermediary_internal_contact_map =
       get_gen ~do_we_show_title:title_only_in_kasa
@@ -1399,15 +1540,13 @@ functor
         | Public_data.Low -> errors, dynamic, cm_graph
         | Public_data.Medium | Public_data.High | Public_data.Full ->
           let maybe_reachable _parameters error static dynamic =
-            Reachability.maybe_reachable static dynamic error
+            Reachability.maybe_reachable (snd static) dynamic error
               Analyzer_headers.Embeddings
           in
           Contact_map_scc.filter_edges_in_converted_contact_map parameters
             errors handler static dynamic maybe_reachable cm_graph
       in
-      let state =
-        Remanent_state.set_reachability_result (static, dynamic) state
-      in
+      let state = set_reachability_result (static, dynamic) state in
       let errors, graph_scc =
         Contact_map_scc.compute_graph_scc parameters errors cm_graph
       in
@@ -1758,17 +1897,47 @@ functor
                 Array.fold_left
                   (fun (state, acc) site ->
                     let x = site.User_graph.site_name in
-                    let states, rev_binding =
+                    let state, states, rev_binding =
                       match site.User_graph.site_type with
                       | User_graph.Counter _ ->
-                        failwith "KaSa does not deal with counters yet"
+                        let parameters = Remanent_state.get_parameters state in
+                        let errors = Remanent_state.get_errors state in
+                        let errors, () =
+                          warn ~to_ui:true
+                            ~message:
+                              "Reachability analysis has not filled the \
+                               intermediary contact map"
+                            parameters errors __POS__ Exit ()
+                        in
+                        let state = set_errors errors state in
+                        state, [], []
                       | User_graph.Port p ->
-                        ( Option_util.unsome [] p.User_graph.port_states,
-                          (match p.User_graph.port_links with
+                        let state, port_states =
+                          state, Option_util.unsome [] p.User_graph.port_states
+                        in
+
+                        let state, link_states =
+                          match p.User_graph.port_links with
                           | User_graph.LINKS l ->
-                            List.rev_map (fun ((_, i), j) -> i, j) l
-                          | SOME | WHATEVER | TYPE _ -> assert false) )
+                            state, List.rev_map (fun ((_, i), j) -> i, j) l
+                          | SOME | WHATEVER | TYPE _ ->
+                            let parameters =
+                              Remanent_state.get_parameters state
+                            in
+                            let errors = Remanent_state.get_errors state in
+                            let errors, () =
+                              warn ~to_ui:true
+                                ~message:
+                                  "Not fully specified states not allowed in \
+                                   the computation of the signature"
+                                parameters errors __POS__ Exit ()
+                            in
+                            let state = set_errors errors state in
+                            state, []
+                        in
+                        state, port_states, link_states
                     in
+
                     let state, binding' =
                       List.fold_left
                         (fun (state, list) (x, y) ->
@@ -1849,7 +2018,16 @@ functor
       let state, _ = get_reachability_analysis state in
       match Remanent_state.get_dead_rules state with
       | Some l -> state, l
-      | None -> assert false
+      | None ->
+        let parameters = Remanent_state.get_parameters state in
+        let errors = Remanent_state.get_errors state in
+        let errors, map =
+          warn ~to_ui:true
+            ~message:"Reachability analysis has not filled dead rules"
+            parameters errors __POS__ Exit []
+        in
+        let state = set_errors errors state in
+        state, map
 
     let get_dead_rules =
       get_gen ~do_we_show_title:title_only_in_kasa
@@ -1861,7 +2039,17 @@ functor
       let state, _ = get_reachability_analysis state in
       match Remanent_state.get_conditionally_dead_rules state with
       | Some l -> state, l
-      | None -> assert false
+      | None ->
+        let parameters = Remanent_state.get_parameters state in
+        let errors = Remanent_state.get_errors state in
+        let errors, map =
+          warn ~to_ui:true
+            ~message:
+              "Reachability analysis has not filled conditional dead rules"
+            parameters errors __POS__ Exit []
+        in
+        let state = set_errors errors state in
+        state, map
 
     let get_conditionally_dead_rules =
       get_gen ~do_we_show_title:title_only_in_kasa
@@ -1877,12 +2065,21 @@ functor
         Remanent_parameters.set_compute_separating_transitions parameters true
       in
       let state' = set_parameters parameters' state in
-      let state', _ = compute_reachability_result _show_title state' in
       let state', _ = get_reachability_analysis state' in
       let state = set_parameters parameters state' in
       match Remanent_state.get_separating_transitions state with
       | Some l -> state, l
-      | None -> assert false
+      | None ->
+        let parameters = Remanent_state.get_parameters state in
+        let errors = Remanent_state.get_errors state in
+        let errors, map =
+          warn ~to_ui:true
+            ~message:
+              "Reachability analysis has not filled separating transisitions"
+            parameters errors __POS__ Exit []
+        in
+        let state = set_errors errors state in
+        state, map
 
     let get_separating_transitions =
       get_gen ~do_we_show_title:title_only_in_kasa
@@ -1897,7 +2094,16 @@ functor
       let state, _ = get_reachability_analysis state in
       match Remanent_state.get_dead_agents state with
       | Some map -> state, map
-      | None -> assert false
+      | None ->
+        let parameters = Remanent_state.get_parameters state in
+        let errors = Remanent_state.get_errors state in
+        let errors, map =
+          warn ~to_ui:true
+            ~message:"Reachability analysis has not filled dead agents"
+            parameters errors __POS__ Exit []
+        in
+        let state = set_errors errors state in
+        state, map
 
     let get_dead_agents =
       get_gen ~do_we_show_title:title_only_in_kasa
@@ -1909,7 +2115,17 @@ functor
       let state, _ = get_reachability_analysis state in
       match Remanent_state.get_conditionally_dead_agents state with
       | Some map -> state, map
-      | None -> assert false
+      | None ->
+        let parameters = Remanent_state.get_parameters state in
+        let errors = Remanent_state.get_errors state in
+        let errors, map =
+          warn ~to_ui:true
+            ~message:
+              "Reachability analysis has not filled conditional dead agents"
+            parameters errors __POS__ Exit []
+        in
+        let state = set_errors errors state in
+        state, map
 
     let get_conditionally_dead_agents =
       get_gen ~do_we_show_title:title_only_in_kasa
@@ -1919,14 +2135,58 @@ functor
         Remanent_state.get_conditionally_dead_agents
         compute_conditionally_dead_agents
 
+    let get_working_set_elements state =
+      let state, compilation = get_compilation state in
+      ( state,
+        List.filter_map
+          (fun (ws_id, _, _, (_, loc)) ->
+            match ws_id with
+            | None -> None
+            | Some ws_id ->
+              (match
+                 Mods.IntMap.find_option ws_id
+                   compilation.Ast.working_set_values
+               with
+              | None | Some None -> None (*the rule was permanently deleted*)
+              | Some (Some b) ->
+                Some
+                  {
+                    Public_data.rule_ws_id = ws_id;
+                    Public_data.rule_ws_position = loc;
+                    Public_data.rule_ws_enabled = Some b;
+                  }))
+          compilation.Ast.rules
+        @ List.filter_map
+            (fun (ws_id, (_, _, init)) ->
+              match ws_id with
+              | None -> None
+              | Some ws_id ->
+                (match init with
+                | Ast.INIT_TOK _ -> None (*ignore tokens*)
+                | Ast.INIT_MIX (_, loc) ->
+                  (match
+                     Mods.IntMap.find_option ws_id
+                       compilation.Ast.working_set_values
+                   with
+                  | None | Some None ->
+                    None (*the initial state was permanently deleted*)
+                  | Some (Some b) ->
+                    Some
+                      {
+                        Public_data.rule_ws_id = ws_id;
+                        Public_data.rule_ws_position = loc;
+                        Public_data.rule_ws_enabled = Some b;
+                      })))
+            compilation.Ast.init )
+
     (****************************************************************)
-    (*constraints_list*)
+    (*constraint_list*)
     (****************************************************************)
 
-    let compute_internal_constraints_list get_internal_constraints_list
+    let compute_internal_constraint_list get_internal_constraint_list
         _show_title state =
       let state, _ = get_reachability_analysis state in
-      match get_internal_constraints_list state with
+      match get_internal_constraint_list state with
       | None ->
         let error = Remanent_state.get_errors state in
         let parameters = Remanent_state.get_parameters state in
@@ -1935,21 +2195,21 @@ functor
         state, output
       | Some output -> state, output
 
-    let get_internal_constraints_list =
+    let get_internal_constraint_list =
       get_gen ~do_we_show_title:title_only_in_kasa
         ~log_title:"Extract refinement lemmas"
-        Remanent_state.get_internal_constraints_list
-        (compute_internal_constraints_list
-           Remanent_state.get_internal_constraints_list)
+        Remanent_state.get_internal_constraint_list
+        (compute_internal_constraint_list
+           Remanent_state.get_internal_constraint_list)
 
-    let compute_constraints_list _show_title state =
+    let compute_constraint_list _show_title state =
       let error = Remanent_state.get_errors state in
-      let state, internal_constraints_list =
-        get_internal_constraints_list state
+      let state, internal_constraint_list =
+        get_internal_constraint_list state
       in
-      let error, constraints_list =
+      let error, constraint_list =
         List.fold_left
-          (fun (error, constraints_list) (domain_name, lemma_list) ->
+          (fun (error, constraint_list) (domain_name, lemma_list) ->
             let error, current_list =
               List.fold_left
                 (fun (error, current_list) lem ->
@@ -1973,36 +2233,36 @@ functor
             in
             (*------------------------------------------------------*)
             let pair_list =
-              (domain_name, List.rev current_list) :: constraints_list
+              (domain_name, List.rev current_list) :: constraint_list
             in
             error, pair_list)
-          (error, []) internal_constraints_list
+          (error, []) internal_constraint_list
       in
-      let state = Remanent_state.set_constraints_list constraints_list state in
+      let state = Remanent_state.set_constraint_list constraint_list state in
       let state = Remanent_state.set_errors error state in
-      state, constraints_list
+      state, constraint_list
 
-    let get_constraints_list =
+    let get_constraint_list =
       get_gen ~do_we_show_title:title_only_in_kasa
         ~log_title:"translate refinement lemmas"
-        Remanent_state.get_constraints_list compute_constraints_list
+        Remanent_state.get_constraint_list compute_constraint_list
 
-    let output_internal_constraints_list ?logger state =
-      let state, constraints_list = get_internal_constraints_list state in
+    let output_internal_constraint_list ?logger state =
+      let state, constraint_list = get_internal_constraint_list state in
       let parameters = Remanent_state.get_parameters state in
       let error = Remanent_state.get_errors state in
       let state, kappa_handler = get_handler state in
       (*PRINT*)
       let error =
         Ckappa_site_graph.print_internal_pattern ?logger parameters error
-          kappa_handler constraints_list
+          kappa_handler constraint_list
       in
       let state = Remanent_state.set_errors error state in
       state
 
-    let get_constraints_list_to_json state =
-      let state, constraints_list = get_constraints_list state in
-      state, Remanent_state.lemmas_list_to_json constraints_list
+    let get_constraint_list_to_json state =
+      let state, constraint_list = get_constraint_list state in
+      state, Remanent_state.lemmas_list_to_json constraint_list
 
     (*********************************************************)
     (*Symmetries*)
@@ -2055,4 +2315,658 @@ functor
         state
 
     let get_data = Remanent_state.get_data
+
+    let toggle_working_set_boolean_parameters_in_compilation error bool state
+        working_set_indexes permanently_disable =
+      let bool =
+        if permanently_disable then
+          Some false
+        else
+          Some bool
+      in
+      let parameters = get_parameters state in
+      let state, compilation = get_compilation state in
+      let state, c_compil = get_c_compilation state in
+      let rec toggle_parameters = function
+        | [] ->
+          ( error,
+            compilation.Ast.working_set_values,
+            c_compil.Cckappa_sig.working_set_valuations,
+            false )
+        | working_set_index :: indexes ->
+          let error, working_set_values, working_set_valuations, changed =
+            toggle_parameters indexes
+          in
+          let guard_int =
+            Ckappa_sig.int_of_working_set_index working_set_index
+          in
+          (match Mods.IntMap.find_option guard_int working_set_values with
+          | None ->
+            if permanently_disable then
+              error, working_set_values, working_set_valuations, changed
+            else (
+              let error, () =
+                Exception.warn parameters error __POS__
+                  ~message:
+                    ("Index out of bounds: there is no rule with index "
+                    ^ Ckappa_sig.string_of_working_set_index working_set_index
+                    ^ " in the working set. Or it may already have been \
+                       permanently disabled.")
+                  Exit ()
+              in
+              error, working_set_values, working_set_valuations, false
+            )
+          | Some old_bool ->
+            if old_bool = bool && not permanently_disable then
+              error, working_set_values, working_set_valuations, changed
+            else (
+              let working_set_values =
+                if permanently_disable then
+                  Mods.IntMap.add guard_int None working_set_values
+                else
+                  Mods.IntMap.add guard_int bool working_set_values
+              in
+              let error, (guard_id, _) =
+                Ckappa_sig.Ws_index_map_and_set.Map.find_default parameters
+                  error
+                  (Ckappa_sig.guard_parameter_of_int (-1), Some false)
+                  working_set_index working_set_valuations
+              in
+              let error, working_set_valuations =
+                Ckappa_sig.Ws_index_map_and_set.Map.add_or_overwrite parameters
+                  error working_set_index (guard_id, bool)
+                  working_set_valuations
+              in
+              error, working_set_values, working_set_valuations, true
+            ))
+      in
+      let error, working_set_values, working_set_valuations, changed =
+        toggle_parameters working_set_indexes
+      in
+      if changed then (
+        let state =
+          Remanent_state.set_compilation
+            { compilation with working_set_values }
+            state
+        in
+        let state =
+          Remanent_state.set_c_compil
+            { c_compil with working_set_valuations }
+            state
+        in
+        let state, c = get_refined_compil state in
+        let state =
+          Remanent_state.set_refined_compil { c with working_set_values } state
+        in
+        error, state, true
+      ) else
+        error, state, false
+
+    let enable_or_disable_rule bool permanently_disable working_set_indexes
+        state =
+      let parameters = get_parameters state in
+      let error = get_errors state in
+      let error, state, changed =
+        toggle_working_set_boolean_parameters_in_compilation error bool state
+          working_set_indexes permanently_disable
+      in
+      if changed then (
+        let state, (static, dynamic) = get_reachability_analysis state in
+        let state, c_compil = get_c_compilation state in
+        let error, dynamic, static =
+          Reachability.enable_or_disable_rule (snd static) dynamic error
+            c_compil
+        in
+        let error, dynamic =
+          Reachability.print static dynamic error
+            (Remanent_parameters.get_logger parameters)
+        in
+        let global = Remanent_state.get_global_static_information state in
+        let global =
+          match global with
+          | None -> assert false
+          | Some global -> global
+        in
+        let state = Remanent_state.reset_reachability_memoized_values state in
+        let state = reachability_export global static dynamic error state in
+        state
+      ) else
+        Remanent_state.set_errors error state
+
+    let ws_id_from_rule_name rule_name state =
+      let error = get_errors state in
+      let parameters = get_parameters state in
+      let state, kappa_handler = get_handler state in
+      let state, compil = get_c_compilation state in
+      let error, ws_id =
+        match
+          Ckappa_sig.Rule_label_map_and_set.Map.find_option parameters error
+            rule_name kappa_handler.Cckappa_sig.rules_label_map
+        with
+        | error, None ->
+          Exception.warn parameters error __POS__
+            ~message:("There is no rule with label '" ^ rule_name ^ "'")
+            Exit None
+        | error, Some rule_id ->
+          (match
+             Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.get parameters
+               error rule_id compil.Cckappa_sig.rules
+           with
+          | error, None -> Exception.warn parameters error __POS__ Exit None
+          | error, Some enriched_rule ->
+            (match enriched_rule.Cckappa_sig.e_rule_working_set_id with
+            | None ->
+              Exception.warn parameters error __POS__
+                ~message:
+                  ("The rule with label '" ^ rule_name
+                 ^ "' is not in the current working set")
+                Exit None
+            | Some ws_id -> error, Some ws_id))
+      in
+      let state = set_errors error state in
+      state, ws_id
+
+    let enable_rule name state =
+      let state, ws_id = ws_id_from_rule_name name state in
+      match ws_id with
+      | None -> state
+      | Some ws_id -> enable_or_disable_rule true false [ ws_id ] state
+
+    let disable_rule name state =
+      let state, ws_id = ws_id_from_rule_name name state in
+      match ws_id with
+      | None -> state
+      | Some ws_id -> enable_or_disable_rule false false [ ws_id ] state
+
+    let enable_rule_index index =
+      enable_or_disable_rule true false
+        (List.map Ckappa_sig.working_set_index_of_int index)
+
+    let disable_rule_index index =
+      enable_or_disable_rule false false
+        (List.map Ckappa_sig.working_set_index_of_int index)
+
+    let working_set_id_of_rule_id i state =
+      let parameters = get_parameters state in
+      let errors = get_errors state in
+      let state, c_compil = get_c_compilation state in
+      let rules = c_compil.Cckappa_sig.rules in
+      let errors, rule =
+        Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.get parameters errors i
+          rules
+      in
+      let id_opt =
+        match rule with
+        | None -> None
+        | Some r -> r.Cckappa_sig.e_rule_working_set_id
+      in
+      let () =
+        if Remanent_parameters.get_trace parameters then (
+          let () =
+            Loggers.fprintf
+              (Remanent_parameters.get_logger parameters)
+              "WS OF RULE -> rid:%i Wid:%i"
+              (Ckappa_sig.int_of_rule_id i)
+              (match id_opt with
+              | None -> -1
+              | Some a -> Ckappa_sig.int_of_working_set_index a)
+          in
+          Loggers.print_newline (Remanent_parameters.get_logger parameters)
+        ) else
+          ()
+      in
+      let state = set_errors errors state in
+      state, id_opt
+
+    let working_set_id_of_init_id i state =
+      let parameters = get_parameters state in
+      let errors = get_errors state in
+      let state, c_compil = get_c_compilation state in
+      let init = c_compil.Cckappa_sig.init in
+      let errors, init =
+        Int_storage.Nearly_inf_Imperatif.get parameters errors i init
+      in
+      let id_opt =
+        match init with
+        | None -> None
+        | Some r -> r.Cckappa_sig.e_init_working_set_id
+      in
+      let () =
+        if Remanent_parameters.get_trace parameters then
+          Loggers.fprintf
+            (Remanent_parameters.get_logger parameters)
+            "WS OF INIT -> rid:%i Wid:%i" i
+            (match id_opt with
+            | None -> -1
+            | Some a -> Ckappa_sig.int_of_working_set_index a)
+        else
+          ()
+      in
+      let state = set_errors errors state in
+      state, id_opt
+
+    let permanently_disable_rule_c_id_list list state acc =
+      let state, l, l' =
+        List.fold_left
+          (fun (state, l, l') index ->
+            let state, id_opt = working_set_id_of_rule_id index state in
+            match id_opt with
+            | None -> state, l, l'
+            | Some i -> state, i :: l, i :: l')
+          (state, acc, []) (List.rev list)
+      in
+      let error = get_errors state in
+      let error, state, _ =
+        toggle_working_set_boolean_parameters_in_compilation error false state
+          l' true
+      in
+      set_errors error state, l
+
+    let permanently_disable_init_c_id_list list state acc =
+      let state, l, l' =
+        List.fold_left
+          (fun (state, l, l') index ->
+            let state, id_opt = working_set_id_of_init_id index state in
+            match id_opt with
+            | None -> state, l, l'
+            | Some i -> state, i :: l, i :: l')
+          (state, acc, []) (List.rev list)
+      in
+      let error = get_errors state in
+      let error, state, _ =
+        toggle_working_set_boolean_parameters_in_compilation error false state
+          l' true
+      in
+      set_errors error state, l
+
+    (* Incremental analysis *)
+    let summarize_from_ast state =
+      let parameters = get_parameters state in
+      let errors = get_errors state in
+      let state, compil = get_compilation state in
+      let error, sum = Diff.summarize_from_ast parameters errors compil in
+      let state = set_errors error state in
+      state, sum
+
+    let dump_summary summary state =
+      let parameters = get_parameters state in
+      let errors = get_errors state in
+      let () = Diff.dump_summary parameters errors summary in
+      let state = set_errors errors state in
+      state
+
+    let rename_pos rename state =
+      let state =
+        Remanent_state.rename_pos
+          (fun _ e _ a -> e, a)
+          (fun _ e _ a -> e, a)
+          (fun _ e _ a -> e, a)
+          rename state
+      in
+      state
+
+    let add_rule _rule state = state
+    let add_init _init state = state
+
+    let parse_token show_title ~diff ~patch:state' ~current:state =
+      let state', refined_compil' = get_refined_compil state' in
+      let parameters = get_parameters state in
+      let errors = get_errors state in
+      let () = show_title state in
+      let state, handler = get_handler state in
+      let errors, handler =
+        List_tokens.scan_incremental_compil ~do_not_declare:true ~diff
+          parameters errors refined_compil' handler
+      in
+      ( Remanent_state.set_errors errors
+          (Remanent_state.set_handler handler state),
+        state' )
+
+    (* let state, c_compil = get_c_compilation state in
+       let rec toggle_parameters = function
+         | [] ->
+           ( error,
+             compilation.Ast.working_set_values,
+             c_compil.Cckappa_sig.working_set_valuations,
+             false )
+         | working_set_index :: indexes ->
+           let error, working_set_values, working_set_valuations, changed =
+             toggle_parameters indexes
+           in
+           let guard_int =
+             Ckappa_sig.int_of_working_set_index working_set_index
+           in
+           (match Mods.IntMap.find_option guard_int working_set_values with
+           | None ->
+             if permanently_disable then
+               error, working_set_values, working_set_valuations, changed
+             else (
+               let error, () =
+                 Exception.warn parameters error __POS__
+                   ~message:
+                     ("Index out of bounds: there is no rule with index "
+                     ^ Ckappa_sig.string_of_working_set_index working_set_index
+                     ^ " in the working set. Or it may already have been \
+                        permanently disabled.")
+                   Exit ()
+               in
+               error, working_set_values, working_set_valuations, false
+             )
+           | Some old_bool ->
+             if old_bool = bool && not permanently_disable then
+               error, working_set_values, working_set_valuations, changed
+             else (
+               let working_set_values =
+                 if permanently_disable then
+                   Mods.IntMap.add guard_int None working_set_values
+                 else
+                   Mods.IntMap.add guard_int bool working_set_values
+               in
+               let error, (guard_id, _) =
+                 Ckappa_sig.Ws_index_map_and_set.Map.find_default parameters
+                   error
+                   (Ckappa_sig.guard_parameter_of_int (-1), Some false)
+                   working_set_index working_set_valuations
+               in
+               let error, working_set_valuations =
+                 Ckappa_sig.Ws_index_map_and_set.Map.add_or_overwrite parameters
+                   error working_set_index (guard_id, bool)
+                   working_set_valuations
+               in
+               error, working_set_values, working_set_valuations, true
+             ))
+       in
+    *)
+    let permanently_remove l lrules state =
+      let state, c_compil = get_c_compilation state in
+      let errors = get_errors state in
+      let parameters = get_parameters state in
+      let state, kappa_handler = get_handler state in
+      let map = c_compil.Cckappa_sig.working_set_valuations in
+      let errors, l =
+        List.fold_left
+          (fun (errors, l) elt ->
+            let errors, (id, _) =
+              Ckappa_sig.Ws_index_map_and_set.Map.find_default parameters errors
+                (Ckappa_sig.guard_parameter_of_int (-1), Some false)
+                elt map
+            in
+            ( errors,
+              Ckappa_sig.mvbdu_var_of_guard id
+                (Handler.get_nsites kappa_handler)
+              :: l ))
+          (errors, []) l
+      in
+
+      let l = List.sort compare l in
+      let state = set_errors errors state in
+      let state =
+        match Remanent_state.get_reachability_result state with
+        | None -> state
+        | Some x ->
+          let bdu_handler = Remanent_state.get_bdu_handler state in
+          let errors = get_errors state in
+          let errors, bdu_handler, l =
+            Ckappa_sig.Views_bdu.build_variables_list parameters bdu_handler
+              errors l
+          in
+          let state = Remanent_state.set_bdu_handler bdu_handler state in
+          let state = set_errors errors state in
+          let errors, (a, b) =
+            Reachability.map_mvbdu
+              (fun parameters errors bdu_handler mvbdu ->
+                Ckappa_sig.Views_bdu.mvbdu_definitely_remove parameters
+                  bdu_handler errors mvbdu l)
+              errors
+              (snd (fst x))
+              (snd x)
+          in
+          let lrules =
+            List.rev_map Ckappa_sig.rule_id_of_int (List.rev lrules)
+          in
+          (*   let errors, (a,b) = Reachability.remove_rule_list errors a b lrules in *)
+          let gb = Reachability.get_global_dynamic_information b in
+          let errors, (g, gb) =
+            Analyzer_headers.remove_rule_list errors (fst (fst x)) gb lrules
+          in
+          let b = Reachability.set_global_dynamic_information gb b in
+          let state =
+            Remanent_state.set_reachability_result ((g, a), b) state
+          in
+          set_errors errors state
+      in
+      state
+
+    (* contact_map_int: Contact_map.t option option;
+       init_state: initial_state option;
+       quark_map: quark_map option;
+       reachability_state:
+         ('global_static, 'static, 'dynamic) reachability_result option;
+       is_reachability_result_available: bool;
+       subviews_info: subviews_info option;
+       dead_rules: dead_rules option;
+       conditionally_dead_rules: rule_deadness_conditions option;
+       dead_agents: dead_agents option;
+       conditionally_dead_agents: agent_deadness_conditions option;
+       ode_flow: Ode_fragmentation_type.ode_frag option;
+       ctmc_flow: flow option;
+       errors: Exception.exceptions_caught_and_uncaught;
+       internal_constraint_list: internal_constraint_list option;
+       constraint_list: constraint_list option;
+       symmetric_sites: symmetric_sites Public_data.AccuracyMap.t;
+       separating_transitions: separating_transitions option;
+       transition_system_length: int list option;
+       global_static_information: 'global_static option;
+       patch: Cckappa_sig.compil option;*)
+
+    let patch ?debug ?do_not_restart_fixpoint_computation ?do_we_show_title
+        ~called_from ?compil ?patch_file_name ~old_file_name ~summary state =
+      let parameters = get_parameters state in
+      let log = Remanent_parameters.get_logger parameters in
+      let state, summary_ast = state, summary in
+      (* Former summary could be stored in remanent state *)
+      let files =
+        match patch_file_name with
+        | None -> None
+        | Some x -> Some [ x ]
+      in
+      let do_we_show_title =
+        match do_we_show_title with
+        | Some true -> true
+        | Some false | None -> false
+      in
+      let errors = get_errors state in
+      let log_info = Remanent_state.get_log_info state in
+      let errors, log_info =
+        StoryProfiling.StoryStats.add_event parameters errors
+          KaSaIncremental_diff None log_info
+      in
+      let state = Remanent_state.set_log_info log_info state in
+      let state' = init ~called_from ?compil ?files ~is_a_patch:true () in
+      let state' = set_errors errors state' in
+      let state', _ = get_compilation state' in
+      let state' =
+        rename_pos
+          (fun loc -> Some { loc with Loc.file = old_file_name })
+          state'
+      in
+      let state', summary_ast' = summarize_from_ast state' in
+      let errors = get_errors state' in
+      let errors, summary_file =
+        Diff.get_file ~filename:old_file_name parameters errors summary_ast'
+      in
+      let state, kappa_handler = get_handler state in
+      let next_rule = Handler.nrules parameters errors kappa_handler in
+      let next_init = Handler.ninit parameters errors kappa_handler in
+      let next_agent_sig =
+        Ckappa_sig.int_of_agent_name
+          (Handler.nagents parameters errors kappa_handler)
+      in
+      let errors, diff, summary_file =
+        Diff.diff
+          (Ast.diff_pos_parsing_compil_rule Ast.diff_pos_rule)
+          (Ast.diff_pos_init_statement Ast.diff_pos_mixture Ast.diff_pos_mixture
+             Loc.diff_pos_flat)
+          Ast.diff_pos_agent_sig
+          (Ast.fold_pos_parsing_compil_rule Ast.fold_pos_rule)
+          (Ast.fold_pos_init_statement Ast.fold_pos_mixture Ast.fold_pos_mixture
+             Loc.fold_pos_flat)
+          Ast.fold_pos_agent_sig parameters errors ~filename:old_file_name
+          ~before:summary_ast ~after:summary_file ~next_rule ~next_init
+          ~next_agent_sig
+      in
+      let summary =
+        Diff.update_file ~filename:old_file_name summary_file summary_ast
+      in
+
+      let errors, kappa_handler =
+        Cckappa_sig.remove_pos_kappa_handler_with_errors parameters errors
+          (Diff.remove_of_diff diff) kappa_handler
+      in
+      let state = set_errors errors state in
+      let state = Remanent_state.set_handler kappa_handler state in
+      let state = rename_pos (Diff.renaming_of_diff diff) state in
+      let state, acc =
+        permanently_disable_rule_c_id_list
+          (List.rev_map Ckappa_sig.rule_id_of_int
+             (List.rev diff.Diff.diff_rules.removed_elt))
+          state []
+      in
+      let state, acc =
+        permanently_disable_init_c_id_list diff.Diff.diff_init.removed_elt state
+          acc
+      in
+      let state =
+        permanently_remove acc diff.Diff.diff_rules.removed_elt state
+      in
+      let state, handler = get_handler state in
+      let state, cc_compil = get_c_compilation state in
+      let errors = get_errors state in
+      let errors, new_indexs =
+        Diff.get_new_indexs parameters errors handler cc_compil
+      in
+      let state = set_errors errors state in
+      let state, _state' =
+        parse_token ~diff
+          (compute_show_title (fun _ -> do_we_show_title) (Some "Parse patch"))
+          ~patch:state' ~current:state
+      in
+      let state, handler = get_handler state in
+      let _state', compil = get_compilation state' in
+      let compil_new_elt = Diff.cut diff compil in
+      (*extracts only the new rules from the compilation *)
+      let errors = get_errors state in
+      let state, old_compilation = get_compilation state in
+      let compil_new_elt, updated_compilation =
+        Diff.update_ast compil_new_elt old_compilation
+      in
+      let state = Remanent_state.set_compilation updated_compilation state in
+      let errors, c_compil_new_elt =
+        Prepreprocess.translate_compil parameters errors compil_new_elt
+      in
+      let errors, handler' =
+        List_tokens.scan_incremental_compil ~do_not_declare:false parameters
+          errors c_compil_new_elt handler
+      in
+      let errors, handler', cc_compil' =
+        Preprocess.translate_c_compil parameters errors handler'
+          c_compil_new_elt
+      in
+      let state = Remanent_state.set_errors errors state in
+      let state, cc_compil = get_c_compilation state in
+      let state = Remanent_state.store_patch cc_compil state in
+      let errors = get_errors state in
+      let errors, handler, cc_compil, new_indexs =
+        Diff.fuse parameters errors handler cc_compil handler' cc_compil'
+          new_indexs
+      in
+      let state = set_errors errors state in
+      let state = Remanent_state.set_c_compil cc_compil state in
+      let state = Remanent_state.set_handler handler state in
+      let errors, log_info =
+        StoryProfiling.StoryStats.close_event parameters errors
+          KaSaIncremental_diff None log_info
+      in
+      let state = Remanent_state.set_log_info log_info state in
+      let state, _ =
+        update_reachability_result ?do_not_restart_fixpoint_computation
+          (compute_show_title (fun _ -> do_we_show_title) (Some "Apply patch"))
+          new_indexs state
+      in
+      let debug_mode =
+        match debug with
+        | None | Some false -> Remanent_parameters.get_trace parameters
+        | Some true -> true
+      in
+      let state =
+        if debug_mode then (
+          let () = Loggers.fprintf log "SUMMARIES" in
+          let () = Loggers.print_newline log in
+          let () = Loggers.print_newline log in
+          let () = Loggers.print_newline log in
+          let state = dump_summary summary_ast state in
+          let () = Loggers.fprintf log "SUMMARIES (PATCH)" in
+          let () = Loggers.print_newline log in
+          let () = Loggers.print_newline log in
+          let () = Loggers.print_newline log in
+          let state = dump_summary summary_ast' state in
+          let () = Loggers.fprintf log "SUMMARIES (OUTPUT)" in
+          let () = Loggers.print_newline log in
+          let () = Loggers.print_newline log in
+          let () = Loggers.print_newline log in
+          let state = dump_summary summary state in
+          let () = Loggers.fprintf log "DIFF" in
+          let () = Loggers.print_newline log in
+          let errors = Diff.dump_diff parameters errors diff in
+          let () = Loggers.print_newline log in
+          let fmt = Loggers.formatter_of_logger log in
+          let () =
+            match fmt with
+            | None -> ()
+            | Some fmt ->
+              let () = Loggers.fprintf log "AST (NEW RULES)" in
+              let () = Loggers.print_newline log in
+
+              let () = Ast.print_parsing_compil_kappa fmt compil_new_elt in
+              ()
+          in
+          let () = Loggers.fprintf log "CCKAPPA" in
+          let () = Loggers.print_newline log in
+          let errors =
+            Print_cckappa.print_compil parameters errors handler cc_compil
+          in
+          let () = Loggers.fprintf log "KAPPA HANDLER" in
+          let () = Loggers.print_newline log in
+          let errors = Print_handler.print_handler parameters errors handler in
+          let () =
+            match new_indexs.Diff.there_are_new_sites_in_former_agent_types with
+            | None -> Loggers.fprintf log "some agents have new sites: UNKNOWN"
+            | Some true -> Loggers.fprintf log "some agents have new sites"
+            | Some false -> Loggers.fprintf log "No agent has new sites"
+          in
+          let () = Loggers.print_newline log in
+          let errors =
+            match new_indexs.Diff.this_agent_has_new_sites with
+            | None -> errors
+            | Some a ->
+              Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.iter
+                parameters errors
+                (fun _p errors i b ->
+                  let () =
+                    Loggers.fprintf log "Agent: %i %s"
+                      (Ckappa_sig.int_of_agent_name i)
+                      (if b then
+                         "true"
+                       else
+                         "false")
+                  in
+                  let () = Loggers.print_newline log in
+                  errors)
+                a
+          in
+          set_errors errors state
+        ) else
+          state
+      in
+      summary, state
   end

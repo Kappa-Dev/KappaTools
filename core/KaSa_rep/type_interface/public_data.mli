@@ -83,6 +83,12 @@ type rule = {
   rule_hidden: bool;
 }
 
+type element_in_working_set = {
+  rule_ws_id: int;
+  rule_ws_position: Loc.t;
+  rule_ws_enabled: bool option;
+}
+
 type var = {
   var_id: int;
   var_label: string;
@@ -115,6 +121,7 @@ type influence_map = {
   negative: location pair list InfluenceNodeMap.t InfluenceNodeMap.t;
 }
 
+val empty_influence_map : influence_map
 val influence_map_to_json : accuracy_level * influence_map -> Yojson.Basic.t
 val influence_map_of_json : Yojson.Basic.t -> accuracy_level * influence_map
 
@@ -156,24 +163,50 @@ val conditionally_dead_rules_of_json :
 val conditionally_dead_rules_to_json :
   rule_deadness_conditions -> Yojson.Basic.t
 
-type agent_kind = {
+type working_set_elements = element_in_working_set list
+
+val working_set_elements_of_json : Yojson.Basic.t -> working_set_elements
+val working_set_elements_to_json : working_set_elements -> Yojson.Basic.t
+
+type ('rule_id, 'init_id) ast_origin =
+  | From_rule of 'rule_id
+  | From_init of 'init_id
+
+type ('rule_id, 'init_id) agent_kind = {
   agent_id: int;
   agent_ast: string;
-  agent_position: Loc.t list;
+  agent_position: (Loc.t * ('rule_id, 'init_id) ast_origin option) list;
 }
 
-type dead_agents = agent_kind list
-type agent_deadness_conditions = (agent_kind * string formula) list
+type ('rule_id, 'init_id) dead_agents = ('rule_id, 'init_id) agent_kind list
+
+type ('rule_id, 'init_id) agent_deadness_conditions =
+  (('rule_id, 'init_id) agent_kind * string formula) list
 (* contains the agents that are dead only for certain values of the boolean predicates *)
 
-val json_to_dead_agents : Yojson.Basic.t -> dead_agents
-val json_of_dead_agents : dead_agents -> Yojson.Basic.t
+val json_to_dead_agents :
+  (Yojson.Basic.t -> 'rule_id) ->
+  (Yojson.Basic.t -> 'init_id) ->
+  Yojson.Basic.t ->
+  ('rule_id, 'init_id) dead_agents
+
+val json_of_dead_agents :
+  ('rule_id -> Yojson.Basic.t) ->
+  ('init_id -> Yojson.Basic.t) ->
+  ('rule_id, 'init_id) dead_agents ->
+  Yojson.Basic.t
 
 val conditionally_dead_agents_of_json :
-  Yojson.Basic.t -> agent_deadness_conditions
+  (Yojson.Basic.t -> 'rule_id) ->
+  (Yojson.Basic.t -> 'init_id) ->
+  Yojson.Basic.t ->
+  ('rule_id, 'init_id) agent_deadness_conditions
 
 val conditionally_dead_agents_to_json :
-  agent_deadness_conditions -> Yojson.Basic.t
+  ('rule_id -> Yojson.Basic.t) ->
+  ('init_id -> Yojson.Basic.t) ->
+  ('rule_id, 'init_id) agent_deadness_conditions ->
+  Yojson.Basic.t
 
 type separating_transitions = (rule * (string * string) list) list
 
@@ -200,7 +233,7 @@ type agent =
     * (int option * int option) option)
     list
 
-type 'site_graph poly_constraints_list = (string * 'site_graph lemma list) list
+type 'site_graph poly_constraint_list = (string * 'site_graph lemma list) list
 
 val lemma_to_json :
   ('site_graph -> Yojson.Basic.t) -> 'site_graph lemma -> Yojson.Basic.t
@@ -239,3 +272,18 @@ val string_of_binding_type :
   string
 
 val string_of_label_list : location pair list -> string
+val rename_pos_separating_transitions : separating_transitions Loc.rename_pos
+val rename_pos_lemma : 'a Loc.rename_pos -> 'a lemma Loc.rename_pos
+val rename_pos_influence_map : influence_map Loc.rename_pos
+val rename_pos_contact_map : contact_map Loc.rename_pos
+val rename_pos_dead_rules : dead_rules Loc.rename_pos
+val rename_pos_dead_agents : ('rule_id, 'init_id) dead_agents Loc.rename_pos
+
+val rename_pos_rule_deadness_conditions :
+  rule_deadness_conditions Loc.rename_pos
+
+val rename_pos_agent_deadness_conditions :
+  ('rule_id, 'init_id) agent_deadness_conditions Loc.rename_pos
+
+val rename_pos_poly_constraint_list :
+  'a Loc.rename_pos -> 'a poly_constraint_list Loc.rename_pos

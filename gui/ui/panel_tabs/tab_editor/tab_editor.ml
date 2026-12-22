@@ -77,7 +77,7 @@ let content () =
 let init_dead_rules () =
   React.S.l1
     (fun model ->
-      State_error.wrap ~append:true "tab_editor_dead_rule"
+      State_error.wrap ~append:false "tab_editor_dead_rule"
         (State_project.eval_with_project ~label:__LOC__
            (fun (manager : Api.concrete_manager) ->
              if
@@ -116,7 +116,7 @@ let init_dead_rules () =
 let init_dead_agents () =
   React.S.l1
     (fun model ->
-      State_error.wrap ~append:true "tab_editor_dead_agent"
+      State_error.wrap ~append:false "tab_editor_dead_agent"
         (State_project.eval_with_project ~label:__LOC__
            (fun (manager : Api.concrete_manager) ->
              if
@@ -134,7 +134,7 @@ let init_dead_agents () =
                                ^ Html_utility.string_of_agent agent
                              in
                              List.fold_left
-                               (fun acc range ->
+                               (fun acc (range, _) ->
                                  {
                                    Result_util.severity = Logs.Warning;
                                    Result_util.range = Some range;
@@ -154,7 +154,7 @@ let init_dead_agents () =
 let init_non_weakly_reversible_transitions () =
   React.S.l1
     (fun model ->
-      State_error.wrap ~append:true "tab_editor_dead_rule"
+      State_error.wrap ~append:false "tab_editor_dead_rule"
         (State_project.eval_with_project ~label:__LOC__
            (fun (manager : Api.concrete_manager) ->
              if
@@ -211,6 +211,14 @@ let init_non_weakly_reversible_transitions () =
                Lwt.return (Result_util.ok ()))))
     State_project.model
 
+let init_incremental_analysis () =
+  React.S.l1
+    (fun model ->
+      State_file.toggle_incremental_analysis
+        model.State_project.model_parameters
+          .State_project.enable_incremental_analysis)
+    State_project.model
+
 let dont_gc_me = ref []
 
 let onload () =
@@ -218,6 +226,7 @@ let onload () =
   dont_gc_me := init_dead_rules () :: !dont_gc_me;
   dont_gc_me := init_dead_agents () :: !dont_gc_me;
   dont_gc_me := init_non_weakly_reversible_transitions () :: !dont_gc_me;
+  dont_gc_me := init_incremental_analysis () :: !dont_gc_me;
   let () = Subtab_contact_map.onload () in
   let () = Subtab_influences.onload () in
   let () = Subtab_constraints.onload () in

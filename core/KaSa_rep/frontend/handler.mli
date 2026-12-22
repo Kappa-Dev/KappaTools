@@ -205,6 +205,15 @@ val print_guard_mvbdu :
   Exception_without_parameter.exceptions_caught_and_uncaught
   * Ckappa_sig.Views_bdu.handler
 
+val print_guard_with_dummy_mvbdu :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Cckappa_sig.kappa_handler ->
+  Ckappa_sig.Views_bdu.handler ->
+  Ckappa_sig.Views_bdu.mvbdu ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * Ckappa_sig.Views_bdu.handler
+
 val print_guard_option :
   Remanent_parameters_sig.parameters ->
   Exception_without_parameter.exceptions_caught_and_uncaught ->
@@ -382,7 +391,9 @@ val info_of_agent :
   Cckappa_sig.compil ->
   Quark_type.agent_quark ->
   Exception_without_parameter.exceptions_caught_and_uncaught
-  * (string * Loc.t list * Quark_type.agent_quark)
+  * (string
+    * (Loc.t * (Ckappa_sig.c_rule_id, int) Public_data.ast_origin option) list
+    * Quark_type.agent_quark)
 
 val info_of_rule :
   Remanent_parameters_sig.parameters ->
@@ -482,10 +493,24 @@ val nrules :
   Cckappa_sig.kappa_handler ->
   int
 
+val ninit :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Cckappa_sig.kappa_handler ->
+  int
+
 val get_nsites : Cckappa_sig.kappa_handler -> Ckappa_sig.c_site_name
 
 val get_nr_guard_parameters :
   Cckappa_sig.kappa_handler -> Ckappa_sig.c_guard_parameter
+
+val guard_of_string :
+  Remanent_parameters_sig.parameters ->
+  Cckappa_sig.kappa_handler ->
+  string ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * (Ckappa_sig.c_guard_parameter * bool)
 
 val mvbdu_to_string_formula :
   Remanent_parameters_sig.parameters ->

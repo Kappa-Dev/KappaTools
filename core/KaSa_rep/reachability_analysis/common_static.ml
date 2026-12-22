@@ -252,13 +252,13 @@ let collect_agent_name_from_pattern parameters error pattern store_result =
 (*Side effects*)
 (**************************************************************************)
 
-let get_last_entry_in_state_dic parameters error (agent_type, site_type) handler
-    =
+let get_last_entry_in_state_dic parameters error (agent_type, site_type)
+    kappa_handler =
   let error, state_dic =
     Misc_sa.unsome
       (Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
        .get parameters error (agent_type, site_type)
-         handler.Cckappa_sig.states_dic)
+         kappa_handler.Cckappa_sig.states_dic)
       (fun error ->
         Exception.warn parameters error __POS__ Exit
           (Ckappa_sig.Dictionary_of_States.init ()))
@@ -268,7 +268,7 @@ let get_last_entry_in_state_dic parameters error (agent_type, site_type) handler
   in
   error, last_entry
 
-let get_states_in_handler parameter error add handler state_op =
+let get_states_in_handler parameter error add kappa_handler state_op =
   let agent_type = add.Cckappa_sig.agent_type in
   let site_type = add.Cckappa_sig.site in
   (*state*)
@@ -277,7 +277,7 @@ let get_states_in_handler parameter error add handler state_op =
     | None ->
       let error, last_entry =
         get_last_entry_in_state_dic parameter error (agent_type, site_type)
-          handler
+          kappa_handler
       in
       error, (Some Ckappa_sig.dummy_state_index_1, Some last_entry)
     | Some interval ->
@@ -285,7 +285,8 @@ let get_states_in_handler parameter error add handler state_op =
   in
   error, (state_min, state_max)
 
-let half_break_action parameters error handler rule_id half_break store_result =
+let half_break_action parameters error kappa_handler rule_id half_break
+    store_result =
   (*module (agent_type, site) -> (rule_id, binding_state) list*)
   let error, store_result =
     List.fold_left
@@ -295,7 +296,8 @@ let half_break_action parameters error handler rule_id half_break store_result =
         let site_type = site_address.Cckappa_sig.site in
         (*state*)
         let error, (state_min, state_max) =
-          get_states_in_handler parameters error site_address handler state_op
+          get_states_in_handler parameters error site_address kappa_handler
+            state_op
         in
         (*-------------------------------------------------------------------*)
         (*return result*)
@@ -344,12 +346,12 @@ let remove_action parameters error rule_id remove store_result =
   in
   error, store_result
 
-let collect_side_effects parameter error handler rule_id half_break remove
+let collect_side_effects parameter error kappa_handler rule_id half_break remove
     store_result =
   let store_half_break_action, store_remove_action = store_result in
   (*if there is a half_break action*)
   let error, store_half_break_action =
-    half_break_action parameter error handler rule_id half_break
+    half_break_action parameter error kappa_handler rule_id half_break
       store_half_break_action
   in
   (*if there is a remove action*)
@@ -361,10 +363,10 @@ let collect_side_effects parameter error handler rule_id half_break remove
 (****************************************************************************)
 (*return a potential sites of side effects in the case of half break action*)
 
-let collect_potential_free_and_bind parameter error handler rule_id
+let collect_potential_free_and_bind parameter error kappa_handler rule_id
     (agent_id, agent_type, site_type) k store_result =
   (*potential partner*)
-  match Handler.dual parameter error handler agent_type site_type k with
+  match Handler.dual parameter error kappa_handler agent_type site_type k with
   | error, None -> error, store_result
   | error, Some (agent_type2, site2, state2) ->
     let error, store_potential_free =
@@ -383,7 +385,7 @@ let collect_potential_free_and_bind parameter error handler rule_id
     in
     error, (store_potential_free, store_potential_bind)
 
-let get_potential_partner parameter error handler rule_id
+let get_potential_partner parameter error kappa_handler rule_id
     (agent_id, agent_type, site_type) (state_min, state_max) store_result =
   let error, state_min =
     match state_min with
@@ -403,7 +405,7 @@ let get_potential_partner parameter error handler rule_id
     else (
       (*potential partner*)
       let error, (store_potential_free, store_potential_bind) =
-        collect_potential_free_and_bind parameter error handler rule_id
+        collect_potential_free_and_bind parameter error kappa_handler rule_id
           (agent_id, agent_type, site_type)
           k store_result
       in
@@ -414,7 +416,7 @@ let get_potential_partner parameter error handler rule_id
   in
   aux state_min (error, store_result)
 
-let store_potential_half_break parameter error handler rule_id half_break
+let store_potential_half_break parameter error kappa_handler rule_id half_break
     store_result =
   List.fold_left
     (fun (error, store_result) (add, state_op) ->
@@ -423,18 +425,19 @@ let store_potential_half_break parameter error handler rule_id half_break
       let site_type = add.Cckappa_sig.site in
       (*state*)
       let error, (state_min, state_max) =
-        get_states_in_handler parameter error add handler state_op
+        get_states_in_handler parameter error add kappa_handler state_op
       in
       (*--------------------------------------------------------------------*)
       let error, store_result =
-        get_potential_partner parameter error handler rule_id
+        get_potential_partner parameter error kappa_handler rule_id
           (agent_index, agent_type, site_type)
           (state_min, state_max) store_result
       in
       error, store_result)
     (error, store_result) half_break
 
-let store_potential_remove parameter error handler rule_id remove store_result =
+let store_potential_remove parameter error kappa_handler rule_id remove
+    store_result =
   List.fold_left
     (fun (error, store_result) (agent_index, agent, list_undoc) ->
       let agent_type = agent.Cckappa_sig.agent_name in
@@ -442,17 +445,17 @@ let store_potential_remove parameter error handler rule_id remove store_result =
         List.fold_left
           (fun (error, store_result) site_type ->
             let error, is_binding =
-              Handler.is_binding_site parameter error handler agent_type
+              Handler.is_binding_site parameter error kappa_handler agent_type
                 site_type
             in
             if is_binding then (
               let error, last_entry =
                 get_last_entry_in_state_dic parameter error
-                  (agent_type, site_type) handler
+                  (agent_type, site_type) kappa_handler
               in
               (*-----------------------------------------------------------*)
               let error, store_result =
-                get_potential_partner parameter error handler rule_id
+                get_potential_partner parameter error kappa_handler rule_id
                   (agent_index, agent_type, site_type)
                   (Some Ckappa_sig.dummy_state_index_1, Some last_entry)
                   store_result
@@ -493,15 +496,15 @@ let combine_half_break_and_remove parameter error fst_or_snd_store_result_hb
       error, store_result)
     fst_or_snd_store_result_hb fst_or_snd_store_result_remove store_result_map
 
-let collect_potential_side_effects_free parameter error handler rule_id
+let collect_potential_side_effects_free parameter error kappa_handler rule_id
     half_break remove store_result_map =
   let error, store_result_hb =
-    store_potential_half_break parameter error handler rule_id half_break
+    store_potential_half_break parameter error kappa_handler rule_id half_break
       ( Ckappa_sig.AgentRule_map_and_set.Map.empty,
         Ckappa_sig.AgentRule_map_and_set.Map.empty )
   in
   let error, store_result_remove =
-    store_potential_remove parameter error handler rule_id remove
+    store_potential_remove parameter error kappa_handler rule_id remove
       ( Ckappa_sig.AgentRule_map_and_set.Map.empty,
         Ckappa_sig.AgentRule_map_and_set.Map.empty )
   in
@@ -509,15 +512,15 @@ let collect_potential_side_effects_free parameter error handler rule_id
   combine_half_break_and_remove parameter error (fst store_result_hb)
     (fst store_result_remove) store_result_map
 
-let collect_potential_side_effects_bind parameter error handler rule_id
+let collect_potential_side_effects_bind parameter error kappa_handler rule_id
     half_break remove store_result_map =
   let error, store_result_hb =
-    store_potential_half_break parameter error handler rule_id half_break
+    store_potential_half_break parameter error kappa_handler rule_id half_break
       ( Ckappa_sig.AgentRule_map_and_set.Map.empty,
         Ckappa_sig.AgentRule_map_and_set.Map.empty )
   in
   let error, store_result_remove =
-    store_potential_remove parameter error handler rule_id remove
+    store_potential_remove parameter error kappa_handler rule_id remove
       ( Ckappa_sig.AgentRule_map_and_set.Map.empty,
         Ckappa_sig.AgentRule_map_and_set.Map.empty )
   in
@@ -525,10 +528,10 @@ let collect_potential_side_effects_bind parameter error handler rule_id
   combine_half_break_and_remove parameter error (snd store_result_hb)
     (snd store_result_remove) store_result_map
 
-let collect_potential_side_effects parameter error handler rule_id half_break
-    remove store_result =
+let collect_potential_side_effects parameter error kappa_handler rule_id
+    half_break remove store_result =
   let error, store_result =
-    collect_potential_side_effects_bind parameter error handler rule_id
+    collect_potential_side_effects_bind parameter error kappa_handler rule_id
       half_break remove store_result
   in
   error, store_result
@@ -633,6 +636,16 @@ let collect_bonds_pattern parameters error views bonds store_result =
             collect_fingerprint_of_bond parameters error site_add agent_id
               site_type_source views
           in
+
+          (* let b =
+               match patch with
+               | None -> true
+               | Some (a,b) -> true, b
+
+                 , b
+             in
+             if not b then error, store_result
+             else *)
           let error, new_set =
             Ckappa_sig.PairAgentsSiteState_map_and_set.Set.add_when_not_in
               parameters error
@@ -731,8 +744,8 @@ let scan_rule_binding_views parameter error rule_id rule store_result =
 (*VIEWS*)
 (***************************************************************************)
 
-let collect_views_pattern_aux ?(init = false) parameter handler error views
-    store_result =
+let collect_views_pattern_aux ?(init = false) parameter kappa_handler error
+    views store_result =
   let error, store_result =
     Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold parameter
       error
@@ -750,8 +763,8 @@ let collect_views_pattern_aux ?(init = false) parameter handler error views
           Exception.warn parameter error __POS__ Exit store_result
         | Cckappa_sig.Dead_agent (agent, _, _, _) | Cckappa_sig.Agent agent ->
           let error, site_map =
-            Common_map.collect_site_map_for_views ~init parameter handler error
-              agent
+            Common_map.collect_site_map_for_views ~init parameter kappa_handler
+              error agent
           in
           let error, store_result =
             Ckappa_sig.Agent_id_map_and_set.Map.add parameter error agent_id
@@ -785,13 +798,13 @@ let collect_test_sites parameters error rule_id viewslhs store_result =
   in
   error, store_result
 
-let collect_views_aux parameter handler error rule_id views store_result =
+let collect_views_aux parameter kappa_handler error rule_id views store_result =
   let error, old_map =
     Common_map.get_rule_id_map_and_set parameter error rule_id
       Ckappa_sig.Agent_id_map_and_set.Map.empty store_result
   in
   let error, map =
-    collect_views_pattern_aux parameter handler error views old_map
+    collect_views_pattern_aux parameter kappa_handler error views old_map
   in
   let error, store_result =
     Ckappa_sig.Rule_map_and_set.Map.add_or_overwrite parameter error rule_id map
@@ -799,21 +812,21 @@ let collect_views_aux parameter handler error rule_id views store_result =
   in
   error, store_result
 
-let collect_views_lhs parameter handler error rule_id rule store_result =
-  collect_views_aux parameter handler error rule_id
+let collect_views_lhs parameter kappa_handler error rule_id rule store_result =
+  collect_views_aux parameter kappa_handler error rule_id
     rule.Cckappa_sig.rule_lhs.Cckappa_sig.views store_result
 
-let collect_views_rhs parameter handler error rule_id rule store_result =
-  collect_views_aux parameter handler error rule_id
+let collect_views_rhs parameter kappa_handler error rule_id rule store_result =
+  collect_views_aux parameter kappa_handler error rule_id
     rule.Cckappa_sig.rule_rhs.Cckappa_sig.views store_result
 
-let scan_rule_test parameters handler error rule_id rule store_result =
+let scan_rule_test parameters kappa_handler error rule_id rule store_result =
   let error, store_views_rhs =
-    collect_views_rhs parameters handler error rule_id rule
+    collect_views_rhs parameters kappa_handler error rule_id rule
       store_result.store_views_rhs
   in
   let error, store_views_lhs =
-    collect_views_lhs parameters handler error rule_id rule
+    collect_views_lhs parameters kappa_handler error rule_id rule
       store_result.store_views_lhs
   in
   let error, store_test_sites =
@@ -1066,14 +1079,13 @@ module Proj_agent_rule_to_rule =
     (Ckappa_sig.AgentRule_map_and_set)
     (Ckappa_sig.Rule_map_and_set)
 
-let scan_rule_set parameter error kappa_handler compil =
-  let error, init_common_views = init_common_views parameter error in
+let scan_rule_set parameter error kappa_handler compil store_result =
   let error, store_result =
     Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold parameter error
       (fun parameter error rule_id rule store_result ->
         scan_rule parameter error kappa_handler rule_id
           rule.Cckappa_sig.e_rule_c_rule store_result)
-      compil.Cckappa_sig.rules init_common_views
+      compil.Cckappa_sig.rules store_result
   in
   let error, potential_side_effects_per_rule =
     Proj_agent_rule_to_rule.monadic_proj_map_i
@@ -1094,12 +1106,87 @@ let scan_rule_set parameter error kappa_handler compil =
       store_potential_side_effects_per_rule = potential_side_effects_per_rule;
     } )
 
+let scan_rule_set ?patch parameter error kappa_handler compil store_result =
+  match patch with
+  | None -> scan_rule_set parameter error kappa_handler compil store_result
+  | Some new_indexs ->
+    let start = Some new_indexs.Diff.next_rule in
+    let backup =
+      store_result.store_side_effects_views.store_potential_side_effects
+    in
+    let store_result =
+      let store_side_effects_views =
+        {
+          store_result.store_side_effects_views with
+          store_potential_side_effects =
+            Ckappa_sig.AgentRule_map_and_set.Map.empty;
+        }
+      in
+      { store_result with store_side_effects_views }
+    in
+    let error, store_result =
+      Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold ?start parameter
+        error
+        (fun parameter error rule_id rule store_result ->
+          scan_rule parameter error kappa_handler rule_id
+            rule.Cckappa_sig.e_rule_c_rule store_result)
+        compil.Cckappa_sig.rules store_result
+    in
+    let error, potential_side_effects_per_rule' =
+      Proj_agent_rule_to_rule.monadic_proj_map_i
+        (fun _parameter error (_, rule_id) -> error, rule_id)
+        parameter error []
+        (fun _parameters error old (agent_name, _) l ->
+          let new_list =
+            List.fold_left
+              (fun old (source, (x, y)) -> (source, (agent_name, x, y)) :: old)
+              old l
+          in
+          error, new_list)
+        store_result.store_side_effects_views.store_potential_side_effects
+    in
+    let error, store_potential_side_effects =
+      Ckappa_sig.AgentRule_map_and_set.Map.map2 parameter error
+        (fun _ e b -> e, b)
+        (fun _ e b -> e, b)
+        (fun _ e b c -> e, b @ c)
+        store_result.store_side_effects_views.store_potential_side_effects
+        backup
+    in
+    let error, store_potential_side_effects_per_rule =
+      Ckappa_sig.Rule_map_and_set.Map.map2 parameter error
+        (fun _ e b -> e, b)
+        (fun _ e b -> e, b)
+        (fun _ e a b -> e, a @ b)
+        potential_side_effects_per_rule'
+        store_result.store_potential_side_effects_per_rule
+    in
+    let store_side_effects_views =
+      {
+        store_result.store_side_effects_views with
+        store_potential_side_effects;
+      }
+    in
+    let store_result =
+      {
+        store_result with
+        store_side_effects_views;
+        store_potential_side_effects_per_rule;
+      }
+    in
+    error, store_result
+
 (******************************************************************)
 
-let compute_restriction_mvbdu parameters error mvbdu_handler nr_guard_parameters
-    nsites =
+let compute_restriction_mvbdu ?patch_compute_restriction_mvbdu parameters error
+    mvbdu_handler nr_guard_parameters nsites _compilation =
+  let starting_mvbdu, starting =
+    match patch_compute_restriction_mvbdu with
+    | Some (_, mvbdu, i) -> Some mvbdu, Some i
+    | None -> None, None
+  in
   let guard_p_list =
-    Ckappa_sig.get_list_of_guard_parameters nr_guard_parameters
+    Ckappa_sig.get_list_of_guard_parameters ?starting nr_guard_parameters
   in
   let pair_list =
     List.map
@@ -1109,39 +1196,110 @@ let compute_restriction_mvbdu parameters error mvbdu_handler nr_guard_parameters
             Some Ckappa_sig.dummy_state_index_true ) ))
       guard_p_list
   in
-  Ckappa_sig.Views_bdu.mvbdu_of_range_list parameters mvbdu_handler error
-    pair_list
+  let error, mvbdu_handler, mvbdu =
+    Ckappa_sig.Views_bdu.mvbdu_of_range_list parameters mvbdu_handler error
+      pair_list
+  in
+  (* let error, ws_list =
+       Ckappa_sig.Ws_index_map_and_set.Map.fold
+         (fun ws (guard, _) (error, pair_list) ->
+           let error, b =
+             Cckappa_sig.is_ws_permanently_disabled parameters error ws compilation
+           in
+           ( error,
+             if b then
+              (* ( Ckappa_sig.mvbdu_var_of_guard guard nsites,
+                 ( Some Ckappa_sig.dummy_state_index_false,
+                   Some Ckappa_sig.dummy_state_index_false ) )
+               ::*) pair_list
+             else
+               pair_list ))
+         compilation.Cckappa_sig.working_set_valuations (error, [])
+     in
+     let error, mvbdu_handler, mvbdu_ws =
+       Ckappa_sig.Views_bdu.mvbdu_of_range_list parameters mvbdu_handler error
+         (List.rev ws_list)
+     in*)
+  (*let error, mvbdu_handler, mvbdu =*)
+  match starting_mvbdu with
+  | None -> error, mvbdu_handler, mvbdu
+  | Some a ->
+    Ckappa_sig.Views_bdu.mvbdu_and parameters mvbdu_handler error a mvbdu
+(* in
+   Ckappa_sig.Views_bdu.mvbdu_and parameters mvbdu_handler error mvbdu_ws mvbdu*)
 
-let collect_guard_mvbdus parameters error mvbdu_handler compilation
-    bdu_restriction nsites =
+let collect_guard_mvbdus ?patch_collect_guard_mvbdus parameters error
+    mvbdu_handler compilation nsites =
+  let first_rule, map =
+    match patch_collect_guard_mvbdus with
+    | None -> Ckappa_sig.rule_id_of_int 0, Ckappa_sig.Rule_setmap.Map.empty
+    | Some (new_elts, map) -> new_elts.Diff.next_rule, map
+  in
   let error, (mvbdu_handler, guard_mvbdus) =
-    Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold parameters error
+    Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold ~start:first_rule
+      parameters error
       (fun parameters error rule_id rule (mvbdu_handler, guard_mvbdus) ->
         match rule.Cckappa_sig.e_rule_c_rule.guard with
         | None -> error, (mvbdu_handler, guard_mvbdus)
         | Some guard ->
           let error, mvbdu_handler, bdu =
-            Ckappa_sig.guard_to_bdu parameters error mvbdu_handler guard
-              bdu_restriction nsites
+            Ckappa_sig.guard_to_bdu parameters error mvbdu_handler guard nsites
           in
           ( error,
             ( mvbdu_handler,
               Ckappa_sig.Rule_setmap.Map.add rule_id bdu guard_mvbdus ) ))
-      compilation.Cckappa_sig.rules
-      (mvbdu_handler, Ckappa_sig.Rule_setmap.Map.empty)
+      compilation.Cckappa_sig.rules (mvbdu_handler, map)
   in
   error, mvbdu_handler, guard_mvbdus
 
+let compute_working_set_mvbdu parameters error mvbdu_handler compilation nsites
+    =
+  let pair_list =
+    Ckappa_sig.Ws_index_map_and_set.Map.fold
+      (fun _ (guard, bool) pair_list ->
+        ( Ckappa_sig.mvbdu_var_of_guard guard nsites,
+          match bool with
+          | None | Some false -> Ckappa_sig.dummy_state_index_false
+          | Some true -> Ckappa_sig.dummy_state_index_true )
+        :: pair_list)
+      compilation.Cckappa_sig.working_set_valuations []
+  in
+  let error, mvbdu_handler, mvbdu =
+    Ckappa_sig.Views_bdu.mvbdu_of_association_list parameters mvbdu_handler
+      error (List.rev pair_list)
+  in
+  error, mvbdu_handler, mvbdu
+
 (******************************************************************)
 (******************************************************************)
 
-type site_to_rules_tmp =
+type site_to_rules =
   Ckappa_sig.Rule_map_and_set.Set.t
   Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.t
 
-type site_to_rules =
-  Ckappa_sig.c_rule_id list
-  Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.t
+let dump_wake_up parameters error a =
+  Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.iter
+    parameters error
+    (fun p e (ag, site) s ->
+      let () =
+        Loggers.fprintf
+          (Remanent_parameters.get_logger p)
+          "%i.%i: "
+          (Ckappa_sig.int_of_agent_name ag)
+          (Ckappa_sig.int_of_site_name site)
+      in
+      let () =
+        Ckappa_sig.Rule_map_and_set.Set.iter
+          (fun elt ->
+            Loggers.fprintf
+              (Remanent_parameters.get_logger p)
+              "%i, "
+              (Ckappa_sig.int_of_rule_id elt))
+          s
+      in
+      let () = Loggers.print_newline (Remanent_parameters.get_logger p) in
+      e)
+    a
 
 let add_dependency_site_rule parameter error agent site rule_id site_to_rules =
   let error, oldset =
@@ -1156,30 +1314,23 @@ let add_dependency_site_rule parameter error agent site rule_id site_to_rules =
     Ckappa_sig.Rule_map_and_set.Set.add_when_not_in parameter error rule_id
       oldset
   in
-  Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.set
-    parameter error (agent, site) newset site_to_rules
+  if newset == oldset then
+    error, site_to_rules
+  else
+    Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
+    .set parameter error (agent, site) newset site_to_rules
 
 let empty_site_to_rules parameter error =
   Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
   .create parameter error (0, 0)
-
-let consolidate_site_rule_dependencies parameter error site_to_rules =
-  let error, output = empty_site_to_rules parameter error in
-  Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.fold
-    parameter error
-    (fun parameter error key set output ->
-      let list = Ckappa_sig.Rule_map_and_set.Set.elements set in
-      Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
-      .set parameter error key list output)
-    site_to_rules output
 
 let wake_up parameter error agent site site_to_rules =
   match
     Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
     .unsafe_get parameter error (agent, site) site_to_rules
   with
-  | error, None -> error, []
-  | error, Some l -> error, l
+  | error, None -> error, Ckappa_sig.Rule_map_and_set.Set.empty
+  | error, Some set -> error, set
 
 let get_tuple_of_interest parameters error agent site map =
   match
@@ -1188,3 +1339,16 @@ let get_tuple_of_interest parameters error agent site map =
   with
   | error, None -> error, Ckappa_sig.PairAgentSitesState_map_and_set.Set.empty
   | error, Some s -> error, s
+
+let remove_rule_list parameters errors site_to_rules l' =
+  let set' = Ckappa_sig.Rule_map_and_set.Set.of_list l' in
+  let diff parameters error l l' =
+    Ckappa_sig.Rule_map_and_set.Set.diff parameters error l l'
+  in
+  Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif.fold
+    parameters errors
+    (fun parameters errors i l m ->
+      let errors, new_l = diff parameters errors l set' in
+      Ckappa_sig.Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
+      .set parameters errors i new_l m)
+    site_to_rules site_to_rules

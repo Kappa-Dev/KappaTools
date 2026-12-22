@@ -31,6 +31,18 @@ let toggle_button =
       ]
     [ Html.cdata "toggle" ]
 
+let restart_analysis_button_id = "restart_analysis_button"
+
+let restart_analysis_button =
+  Html.a
+    ~a:
+      [
+        Html.a_id restart_analysis_button_id;
+        Html.Unsafe.string_attrib "role" "button";
+        Html.a_class [ "btn"; "btn-default"; "pull-right" ];
+      ]
+    [ Html.cdata "restart KaSa" ]
+
 let panel_heading_group_id = "panel_heading_group"
 
 let panel_heading =
@@ -42,7 +54,9 @@ let panel_heading =
         ]
       Editor_menu_file.content
   in
-  let buttons = menu_editor_file_content :: [ toggle_button ] in
+  let buttons =
+    menu_editor_file_content :: [ restart_analysis_button; toggle_button ]
+  in
   [%html
     {|<div class="row">
              <div id="|}
@@ -55,6 +69,7 @@ let panel_heading =
 
 let codemirror_id = "code-mirror"
 let editor_panel_id = "editor-panel"
+let working_set_gutter = "working-set-checkbox-gutter"
 
 let content () =
   let textarea = Html.textarea ~a:[ Html.a_id codemirror_id ] (Html.txt "") in
@@ -133,6 +148,110 @@ let jump_to_line (codemirror : codemirror Js.t) (line : int) : unit =
   let () = codemirror##scrollTo Js.null (Js.some scrollLine) in
   ()
 
+let element_set_rulename rule_id = Html.a_user_data "rule-id" rule_id
+
+let element_get_rulename (elt : Dom_html.element Js.t) =
+  elt##getAttribute (Js.string "data-rule-id")
+
+let rule_enabled_checkbox = "menu-editor-rule-enabled-checkbox"
+
+let rule_checkbox rule_id is_checked =
+  let checked_attribute =
+    if is_checked then
+      [ Html.a_checked () ]
+    else
+      []
+  in
+  Html.input
+    ~a:
+      ([
+         Html.a_input_type `Checkbox;
+         Html.a_class [ rule_enabled_checkbox ];
+         element_set_rulename rule_id;
+       ]
+      @ checked_attribute)
+    ()
+
+let add_checkbox_to_working_set_elements rules codemirror =
+  let build_checkbox rule_id enabled =
+    Tyxml_js.To_dom.of_element
+      (Html.div
+         ~a:
+           [
+             Html.a_class [ "checkbox-control-div" ];
+             element_set_rulename rule_id;
+           ]
+         [ rule_checkbox rule_id enabled ])
+  in
+  let build_warning position =
+    State_error.add_error __LOC__
+      [
+        {
+          Result_util.severity = Logs.Warning;
+          Result_util.range = Some position;
+          Result_util.text =
+            "Disabling/enabling does not work when there are multiple rules on \
+             one line.";
+        };
+      ]
+  in
+  let _ =
+    List.fold_left
+      (fun visited_lines rule ->
+        let range = rule.Public_data.rule_ws_position in
+        match React.S.value State_file.current_filename with
+        | Some file_id ->
+          if range.Loc.file = file_id then (
+            let line = range.Loc.from_position.Loc.line - 1 in
+            if List.mem line visited_lines then (
+              let () = build_warning range in
+              visited_lines
+            ) else (
+              match rule.Public_data.rule_ws_enabled with
+              | None -> visited_lines
+              | Some enabled ->
+                let () =
+                  Codemirror.setGutterMarker ~line ~cm:codemirror
+                    ~dom:
+                      (build_checkbox
+                         (string_of_int rule.Public_data.rule_ws_id)
+                         enabled)
+                    ~gutter_id:working_set_gutter
+                in
+                line :: visited_lines
+            )
+          ) else
+            visited_lines
+        | None -> visited_lines)
+      [] rules
+  in
+  ()
+
+let codemirror_ref : codemirror Js.t option ref = ref None
+
+let working_set_elements_checkboxes =
+  let open Lwt.Infix in
+  State_project.on_project_change_async ~on:(React.S.const true) ()
+    (React.S.const ()) () (fun (manager : Api.concrete_manager) () ->
+      match !codemirror_ref with
+      | None -> Lwt.return ()
+      | Some codemirror ->
+        let () =
+          Codemirror.clearGutter ~cm:codemirror ~gutter_id:working_set_gutter
+        in
+        let model = React.S.value State_project.model in
+        if
+          model.State_project.model_parameters
+            .State_project.enable_incremental_analysis
+        then
+          manager#get_working_set_elements >|= fun x ->
+          match x.Result_util.value with
+          | Result.Ok rules ->
+            add_checkbox_to_working_set_elements rules codemirror
+          | Result.Error _ -> ()
+        else
+          Lwt.return ())
+
 let onload () : unit =
   let () = Editor_menu_file.onload () in
   let lint_config = Codemirror.create_lint_configuration () in
@@ -144,7 +263,9 @@ let onload () : unit =
   let () = lint_config##.lintOnChange := Js._false in
   let configuration = Codemirror.default_configuration in
   let gutter_options =
-    Js.string "breakpoints,CodeMirror-lint-markers,CodeMirror-linenumbers"
+    Js.string
+      ("breakpoints,CodeMirror-lint-markers," ^ working_set_gutter
+     ^ ",CodeMirror-linenumbers")
   in
   let gutter_option : Js.string_array Js.t =
     gutter_options##split (Js.string ",")
@@ -163,6 +284,7 @@ let onload () : unit =
   let codemirror : codemirror Js.t =
     Codemirror.fromTextArea textarea configuration
   in
+  let () = codemirror_ref := Some codemirror in
   let () = codemirror##setValue (Js.string "") in
   let () =
     Editor_controller.with_file
@@ -233,6 +355,19 @@ let onload () : unit =
            let () = set_editor_full (not editor_full) in
            Js._true)
   in
+  let restart_analysis_button_dom : Dom_html.linkElement Js.t =
+    Js.Unsafe.coerce
+      (Js.Opt.get
+         (Ui_common.document##getElementById
+            (Js.string restart_analysis_button_id))
+         (fun () -> assert false))
+  in
+  let () =
+    restart_analysis_button_dom##.onclick
+    := Dom.handler (fun _ ->
+           let _ = State_project.sync true () in
+           Js._true)
+  in
   let () =
     Hooked.S.register State_error.errors (fun _errors ->
         codemirror##performLint)
@@ -262,6 +397,42 @@ let onload () : unit =
           let last = new%js Codemirror.position (en.Loc.line - 1) en.Loc.chr in
           codemirror##setSelection first last
         ))
+  in
+  let () =
+    Common.jquery_on
+      (Format.sprintf "input.%s" rule_enabled_checkbox)
+      "change"
+      (Dom_html.handler (fun event ->
+           let target : Dom_html.element Js.t Js.opt = event##.target in
+           let rule_id : Js.js_string Js.t Js.opt =
+             Js.Opt.bind target (fun (element : Dom_html.element Js.t) ->
+                 element_get_rulename element)
+           in
+           let is_checked : bool =
+             Js.to_bool
+               (Js.Opt.case target
+                  (fun _ -> Js._false)
+                  (fun (element : Dom_html.element Js.t) ->
+                    (Js.Unsafe.coerce element : Dom_html.inputElement Js.t)##.checked))
+           in
+           let () =
+             Js.Opt.case rule_id
+               (fun _ -> ())
+               (fun rule_id ->
+                 let () =
+                   Common.log_group
+                     "[Editor_menu_file] triggered \
+                      input.rule_enabled_checkbox, rule_id:"
+                 in
+                 let () = Common.debug ~loc:__LOC__ rule_id in
+                 let () = Common.log_group_end () in
+                 let () =
+                   Editor_controller.enable_or_disable_rule
+                     (Js.to_string rule_id) is_checked
+                 in
+                 ())
+           in
+           Js._false))
   in
   ()
 

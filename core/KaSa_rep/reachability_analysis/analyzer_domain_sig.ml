@@ -22,6 +22,7 @@ module type Domain = sig
     global: Analyzer_headers.global_dynamic_information;
   }
 
+  val domain_name : string
   val get_parameter : static_information -> Remanent_parameters_sig.parameters
 
   val get_global_dynamic_information :
@@ -33,19 +34,25 @@ module type Domain = sig
     dynamic_information
 
   val initialize :
+    ?patch:static_information * local_dynamic_information * Diff.new_indexs ->
+    modified_agents:
+      bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t * bool ->
     Analyzer_headers.global_static_information ->
     Analyzer_headers.global_dynamic_information ->
     Exception.exceptions_caught_and_uncaught ->
     Exception.exceptions_caught_and_uncaught
     * static_information
     * dynamic_information
+    * (bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
+      * bool)
     * Communication.event list
 
   val complete_wake_up_relation :
+    ?patch:Diff.new_indexs ->
     static_information ->
     Exception.exceptions_caught_and_uncaught ->
-    Common_static.site_to_rules_tmp ->
-    Exception.exceptions_caught_and_uncaught * Common_static.site_to_rules_tmp
+    Common_static.site_to_rules ->
+    Exception.exceptions_caught_and_uncaught * Common_static.site_to_rules
 
   type 'a zeroary =
     static_information ->
@@ -78,6 +85,10 @@ module type Domain = sig
     Exception.exceptions_caught_and_uncaught * dynamic_information * 'd
 
   val add_initial_state :
+    new_init:bool ->
+    ?patch:Diff.new_indexs ->
+    ?modified_agents:
+      bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t * bool ->
     (Analyzer_headers.initial_state, Communication.event list) unary
 
   val is_enabled :
@@ -99,7 +110,9 @@ module type Domain = sig
       * Ckappa_sig.c_site_name
       * Ckappa_sig.c_state)
       option
-      * (Ckappa_sig.c_agent_name * Ckappa_sig.c_site_name * Ckappa_sig.c_state),
+      * (Ckappa_sig.c_agent_name
+        * Ckappa_sig.c_site_name
+        * (Ckappa_sig.c_state * Ckappa_sig.Views_bdu.mvbdu)),
       Communication.precondition,
       Communication.precondition * Communication.event list )
     ternary
@@ -144,4 +157,20 @@ module type Domain = sig
     Exception.exceptions_caught_and_uncaught ->
     Ckappa_sig.c_rule_id ->
     Exception.exceptions_caught_and_uncaught * Ckappa_sig.side_effects option
+
+  val enable_or_disable_rule : (Cckappa_sig.compil, static_information) unary
+
+  val map_mvbdu :
+    (Remanent_parameters_sig.parameters ->
+    Exception.exceptions_caught_and_uncaught ->
+    Ckappa_sig.Views_bdu.handler ->
+    Ckappa_sig.Views_bdu.mvbdu ->
+    Exception.exceptions_caught_and_uncaught
+    * Ckappa_sig.Views_bdu.handler
+    * Ckappa_sig.Views_bdu.mvbdu) ->
+    Exception.exceptions_caught_and_uncaught ->
+    static_information ->
+    dynamic_information ->
+    Exception.exceptions_caught_and_uncaught
+    * (static_information * dynamic_information)
 end

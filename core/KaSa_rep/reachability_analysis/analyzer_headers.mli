@@ -28,7 +28,9 @@ type compilation_result
 
 type global_static_information
 type global_dynamic_information
-type ('static, 'dynamic) kasa_state = ('static, 'dynamic) Remanent_state.state
+
+type ('static, 'dynamic) kasa_state =
+  (global_static_information, 'static, 'dynamic) Remanent_state.state
 
 (** This is the type of the encoding of a chemical mixture as a result of
     compilation *)
@@ -36,6 +38,7 @@ type ('static, 'dynamic) kasa_state = ('static, 'dynamic) Remanent_state.state
 type initial_state = Cckappa_sig.enriched_init
 
 val initialize_global_information :
+  ?patch:global_static_information * Diff.new_indexs ->
   Remanent_parameters_sig.parameters ->
   StoryProfiling.StoryStats.log_info ->
   Exception.exceptions_caught_and_uncaught ->
@@ -59,6 +62,15 @@ val get_parameter :
 
 val get_compilation_information :
   global_static_information -> compilation_result
+
+val set_cc_compil :
+  Cckappa_sig.compil ->
+  global_static_information ->
+  global_dynamic_information ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * global_dynamic_information
+  * global_static_information
 
 val get_common_views : global_static_information -> Common_static.common_views
 
@@ -210,11 +222,6 @@ val set_project_modified_map :
   global_static_information ->
   global_static_information
 
-val compute_initial_state :
-  Exception.exceptions_caught_and_uncaught ->
-  global_static_information ->
-  Exception.exceptions_caught_and_uncaught * initial_state list
-
 val get_kappa_handler : global_static_information -> Cckappa_sig.kappa_handler
 val get_cc_code : global_static_information -> Cckappa_sig.compil
 
@@ -222,11 +229,21 @@ val get_guard_mvbdus :
   global_static_information ->
   Ckappa_sig.Views_bdu.mvbdu Ckappa_sig.Rule_setmap.Map.t
 
-val get_restriction_mvbdu :
-  global_static_information -> Ckappa_sig.Views_bdu.mvbdu
+val set_guard_mvbdus :
+  Ckappa_sig.Views_bdu.mvbdu Ckappa_sig.Rule_setmap.Map.t ->
+  global_static_information ->
+  global_static_information
 
 val get_nr_guard_parameters :
   global_static_information -> Ckappa_sig.c_guard_parameter
+
+val get_working_set_mvbdu :
+  global_static_information -> Ckappa_sig.Views_bdu.mvbdu
+
+val set_working_set_mvbdu :
+  Ckappa_sig.Views_bdu.mvbdu ->
+  global_static_information ->
+  global_static_information
 
 val get_nsites : global_static_information -> Ckappa_sig.c_site_name
 
@@ -257,3 +274,40 @@ val dummy_side_effects :
   Exception.exceptions_caught_and_uncaught ->
   Ckappa_sig.c_rule_id ->
   Exception.exceptions_caught_and_uncaught * Ckappa_sig.side_effects option
+
+val remove_rule_list :
+  Exception.exceptions_caught_and_uncaught ->
+  global_static_information ->
+  global_dynamic_information ->
+  Ckappa_sig.c_rule_id list ->
+  Exception.exceptions_caught_and_uncaught
+  * (global_static_information * global_dynamic_information)
+
+module AbstractWS
+    (IntStorageT : Int_storage.Storage with type dimension = int) : sig
+  val abstract_away_working_set_vars :
+    Remanent_parameters_sig.parameters ->
+    Exception_without_parameter.exceptions_caught_and_uncaught ->
+    Ckappa_sig.Views_bdu.handler ->
+    global_static_information ->
+    Ckappa_sig.Views_bdu.mvbdu IntStorageT.t ->
+    (Remanent_parameters_sig.parameters ->
+    Exception_without_parameter.exceptions_caught_and_uncaught ->
+    IntStorageT.key ->
+    Exception_without_parameter.exceptions_caught_and_uncaught * bool) ->
+    Exception_without_parameter.exceptions_caught_and_uncaught
+    * Ckappa_sig.Views_bdu.handler
+    * Ckappa_sig.Views_bdu.mvbdu IntStorageT.t
+end
+
+module AbstractWSMap (MapT : Map_wrapper.S_with_logs) : sig
+  val abstract_away_working_set_vars :
+    Remanent_parameters_sig.parameters ->
+    Exception_without_parameter.exceptions_caught_and_uncaught ->
+    Ckappa_sig.Views_bdu.handler ->
+    global_static_information ->
+    Ckappa_sig.Views_bdu.mvbdu MapT.Map.t ->
+    Exception_without_parameter.exceptions_caught_and_uncaught
+    * Ckappa_sig.Views_bdu.handler
+    * Ckappa_sig.Views_bdu.mvbdu MapT.Map.t
+end

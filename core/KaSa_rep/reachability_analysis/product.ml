@@ -17,6 +17,8 @@ module Product
     (New_domain : Analyzer_domain_sig.Domain)
     (Underlying_domain : Analyzer_domain_sig.Domain) :
   Analyzer_domain_sig.Domain = struct
+  let domain_name = Underlying_domain.domain_name
+
   type ('a, 'b) pair = { new_domain: 'a; underlying_domain: 'b }
 
   type static_information =
@@ -62,19 +64,30 @@ module Product
       New_domain.local = global_dynamic.local.new_domain;
     }
 
-  let initialize global_static_information global_dynamic_information error =
+  let initialize ?patch ~modified_agents global_static_information
+      global_dynamic_information error =
+    let patch_under, patch_new =
+      match patch with
+      | None -> None, None
+      | Some (static, dynamic, new_elts) ->
+        ( Some (static.underlying_domain, dynamic.underlying_domain, new_elts),
+          Some (static.new_domain, dynamic.new_domain, new_elts) )
+    in
     let ( error,
           underlying_domain_static_information,
           underlying_domain_dynamic_information,
+          modified_agents,
           event_list ) =
-      Underlying_domain.initialize global_static_information
-        global_dynamic_information error
+      Underlying_domain.initialize ?patch:patch_under ~modified_agents
+        global_static_information global_dynamic_information error
     in
     let ( error,
           new_domain_static_information,
           new_domain_dynamic_information,
+          modified_agents,
           event_list' ) =
-      New_domain.initialize global_static_information
+      New_domain.initialize ?patch:patch_new ~modified_agents
+        global_static_information
         underlying_domain_dynamic_information.Underlying_domain.global error
     in
     ( error,
@@ -84,14 +97,15 @@ module Product
       },
       smash_dynamic underlying_domain_dynamic_information
         new_domain_dynamic_information,
+      modified_agents,
       List.fold_left (fun list a -> a :: list) event_list event_list' )
 
-  let complete_wake_up_relation static error wake_up =
+  let complete_wake_up_relation ?patch static error wake_up =
     let error, wake_up =
-      Underlying_domain.complete_wake_up_relation static.underlying_domain error
-        wake_up
+      Underlying_domain.complete_wake_up_relation ?patch
+        static.underlying_domain error wake_up
     in
-    New_domain.complete_wake_up_relation static.new_domain error wake_up
+    New_domain.complete_wake_up_relation ?patch static.new_domain error wake_up
 
   type 'a zeroary =
     static_information ->
@@ -123,14 +137,17 @@ module Product
     'c ->
     Exception.exceptions_caught_and_uncaught * dynamic_information * 'd
 
-  let add_initial_state static dynamic error initial_state =
+  let add_initial_state ~new_init ?patch ?modified_agents static dynamic error
+      initial_state =
     let error, underlying_domain_dynamic, event_list =
-      Underlying_domain.add_initial_state static.underlying_domain
+      Underlying_domain.add_initial_state ~new_init ?modified_agents ?patch
+        static.underlying_domain
         (underlying_domain_dynamic_information dynamic)
         error initial_state
     in
     let error, new_domain_dynamic, event_list' =
-      New_domain.add_initial_state static.new_domain
+      New_domain.add_initial_state ~new_init ?modified_agents ?patch
+        static.new_domain
         (new_domain_dynamic_information underlying_domain_dynamic dynamic)
         error initial_state
     in
@@ -328,4 +345,36 @@ module Product
       | None, output -> error, output
       | output, None -> error, output
       | Some _, Some _ -> Exception.warn parameter error __POS__ Exit None
+
+  let enable_or_disable_rule static dynamic error c_compil =
+    let error, underlying_domain_dynamic, underlying_static =
+      Underlying_domain.enable_or_disable_rule static.underlying_domain
+        (underlying_domain_dynamic_information dynamic)
+        error c_compil
+    in
+    let error, new_domain_dynamic, new_domain_static =
+      New_domain.enable_or_disable_rule static.new_domain
+        (new_domain_dynamic_information underlying_domain_dynamic dynamic)
+        error c_compil
+    in
+    ( error,
+      smash_dynamic underlying_domain_dynamic new_domain_dynamic,
+      { new_domain = new_domain_static; underlying_domain = underlying_static }
+    )
+
+  let map_mvbdu f errors static dynamic =
+    let errors, (underlying_domain_static, underlying_domain_dynamic) =
+      Underlying_domain.map_mvbdu f errors static.underlying_domain
+        (underlying_domain_dynamic_information dynamic)
+    in
+    let errors, (new_domain_static, new_domain_dynamic) =
+      New_domain.map_mvbdu f errors static.new_domain
+        (new_domain_dynamic_information underlying_domain_dynamic dynamic)
+    in
+    ( errors,
+      ( {
+          new_domain = new_domain_static;
+          underlying_domain = underlying_domain_static;
+        },
+        smash_dynamic underlying_domain_dynamic new_domain_dynamic ) )
 end

@@ -340,7 +340,7 @@ let fetch_backdoors () =
     Remanent_parameters_sig.backdoor_directory = !Config.backdoor_directory;
   }
 
-let get_parameters ?(html_mode = true) ~called_from () =
+let get_parameters ?(html_mode = true) ?(is_a_patch = false) ~called_from () =
   let channel, channel_err, channel_backdoor, html_mode, command =
     match called_from with
     | Remanent_parameters_sig.Server ->
@@ -387,6 +387,9 @@ let get_parameters ?(html_mode = true) ~called_from () =
         false || html_mode,
         Sys.argv )
   in
+  let rules_to_remove = !Config.rules_to_remove in
+  let rules_in_working_set = !Config.rules_in_working_set in
+  let current_chapter = !Config.current_chapter in
   {
     Remanent_parameters_sig.marshalisable_parameters =
       {
@@ -452,6 +455,9 @@ let get_parameters ?(html_mode = true) ~called_from () =
         Remanent_parameters_sig.called_from;
         Remanent_parameters_sig.html_mode;
         Remanent_parameters_sig.empty_hashtbl_size = 1;
+        Remanent_parameters_sig.rules_to_remove;
+        Remanent_parameters_sig.rules_in_working_set;
+        Remanent_parameters_sig.current_chapter;
         Remanent_parameters_sig.backdoors = fetch_backdoors ();
       };
     Remanent_parameters_sig.save_error_list = (fun _ -> ());
@@ -473,6 +479,7 @@ let get_parameters ?(html_mode = true) ~called_from () =
       | Some channel -> Loggers.open_logger_from_channel channel);
     Remanent_parameters_sig.compression_status = Loggers.dummy_txt_logger;
     Remanent_parameters_sig.print_efficiency = !Config.print_efficiency;
+    Remanent_parameters_sig.is_a_patch;
     Remanent_parameters_sig.profiler =
       (match channel with
       | None -> Loggers.dummy_txt_logger
@@ -720,6 +727,15 @@ let get_rate_convention_1 marshalisable =
 let get_empty_hashtbl_size_1 marshalisable =
   marshalisable.Remanent_parameters_sig.empty_hashtbl_size
 
+let get_rules_to_remove_1 marshalisable =
+  marshalisable.Remanent_parameters_sig.rules_to_remove
+
+let get_current_chapter_1 marshalisable =
+  marshalisable.Remanent_parameters_sig.current_chapter
+
+let get_rules_in_working_set_1 marshalisable =
+  marshalisable.Remanent_parameters_sig.rules_in_working_set
+
 let get_symbols_1 marshalisable = marshalisable.Remanent_parameters_sig.symbols
 let get_file_1 marshalisable = marshalisable.Remanent_parameters_sig.file
 
@@ -895,6 +911,12 @@ let get_view_accuracy_level =
   upgrade_from_marshal_field get_view_accuracy_level_1
 
 let get_empty_hashtbl_size = upgrade_from_marshal_field get_empty_hashtbl_size_1
+
+let get_rules_in_working_set =
+  upgrade_from_marshal_field get_rules_in_working_set_1
+
+let get_current_chapter = upgrade_from_marshal_field get_current_chapter_1
+let get_rules_to_remove = upgrade_from_marshal_field get_rules_to_remove_1
 let upgrade_from_influence_map_field f = compose f get_influence_map
 let upgrade_from_contact_map_field f = compose f get_contact_map
 let upgrade_from_symbols_field f = compose f get_symbols
@@ -1417,11 +1439,10 @@ let get_compression_status_logger parameter =
 
 let get_kasa_state = compose get_kasa_state_1 get_marshalisable
 
-let set_print_efficiency parameter bool =
-  { parameter with Remanent_parameters_sig.print_efficiency = bool }
-
 let get_print_efficiency parameter =
   parameter.Remanent_parameters_sig.print_efficiency
+
+let get_is_a_patch parameter = parameter.Remanent_parameters_sig.is_a_patch
 
 let set_logger parameter logger =
   { parameter with Remanent_parameters_sig.logger }

@@ -23,13 +23,15 @@ type guard_p_dic = (unit, unit) Ckappa_sig.Dictionary_of_guards.dictionary
 
 type kappa_handler = {
   nrules: int;
+  ninits: int;
   nvars: int;
   nagents: Ckappa_sig.c_agent_name;
   nsites: Ckappa_sig.c_site_name;
   nguard_params: Ckappa_sig.c_guard_parameter;
   agents_dic: Ckappa_sig.agent_dic;
   agents_annotation:
-    (string * Loc.t list)
+    (string
+    * (Loc.t * (Ckappa_sig.c_rule_id, int) Public_data.ast_origin option) list)
     Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.t;
   interface_constraints:
     Ckappa_sig.agent_specification
@@ -45,6 +47,7 @@ type kappa_handler = {
     .Agent_type_site_state_nearly_Inf_Int_Int_Int_storage_Imperatif_Imperatif_Imperatif
     .t;
   guard_parameters_dic: guard_p_dic;
+  rules_label_map: Ckappa_sig.c_rule_id Ckappa_sig.Rule_label_map_and_set.Map.t;
 }
 
 type 'a interval = { min: 'a option; max: 'a option }
@@ -179,16 +182,19 @@ type enriched_rule = {
   e_rule_label_dot: (string * Ckappa_sig.position) option;
   e_rule_initial_direction: Ckappa_sig.direction;
   e_rule_guard_string: string LKappa.guard option;
+  e_rule_working_set_id: Ckappa_sig.c_working_set_index option;
   e_rule_rule: Ckappa_sig.mixture Ckappa_sig.rule;
   e_rule_c_rule: rule;
 }
 
 type enriched_init = {
   e_init_guard: Ckappa_sig.c_guard_parameter LKappa.guard option;
+  e_init_working_set_id: Ckappa_sig.c_working_set_index option;
   e_init_factor: (Ckappa_sig.mixture, string) Alg_expr.e;
   e_init_c_factor: (mixture, string) Alg_expr.e;
   e_init_mixture: Ckappa_sig.mixture;
   e_init_c_mixture: mixture;
+  e_init_position: Loc.t;
 }
 
 type compil = {
@@ -201,6 +207,10 @@ type compil = {
     Ckappa_sig.c_state option Ckappa_sig.AgentSite_map_and_set.Map.t;
   rules: enriched_rule Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.t;
   (*rules (possibly named)*)
+  working_set_valuations:
+    (Ckappa_sig.c_guard_parameter * bool option)
+    Ckappa_sig.Ws_index_map_and_set.Map.t;
+  (*maps working_set rules and inital states to their boolean parameter and a boolean that tells us if they are enabled or not*)
   observables:
     (mixture, string) Alg_expr.e Loc.annoted Int_storage.Nearly_inf_Imperatif.t;
   (*list of patterns to plot*)
@@ -310,3 +320,72 @@ val build_address :
   Ckappa_sig.c_agent_name ->
   Ckappa_sig.c_site_name ->
   site_address
+
+val is_ws_permanently_disabled :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Ckappa_sig.c_working_set_index ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught * bool
+
+val rule_is_enabled_in_current_working_set :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Ckappa_sig.c_rule_id ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught * bool
+
+val rule_is_permanently_disabled_in_current_working_set :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Ckappa_sig.c_rule_id ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught * bool
+
+val init_is_enabled_in_current_working_set :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  int ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught * bool
+
+val init_is_permanently_disabled_in_current_working_set :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  int ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught * bool
+
+val working_set_id_of_rule_id :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Ckappa_sig.c_rule_id ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * Ckappa_sig.c_working_set_index option
+
+val working_set_id_of_init_id :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  int ->
+  compil ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * Ckappa_sig.c_working_set_index option
+
+val remove_pos_kappa_handler_with_errors :
+  ( Remanent_parameters_sig.parameters,
+    Exception_without_parameter.exceptions_caught_and_uncaught,
+    kappa_handler )
+  Loc.remove_pos_with_errors
+
+val rename_pos_kappa_handler_with_errors :
+  ( Remanent_parameters_sig.parameters,
+    Exception_without_parameter.exceptions_caught_and_uncaught,
+    kappa_handler )
+  Loc.rename_pos_with_errors
+
+val rename_pos_compil_with_errors :
+  ( Remanent_parameters_sig.parameters,
+    Exception_without_parameter.exceptions_caught_and_uncaught,
+    compil )
+  Loc.rename_pos_with_errors

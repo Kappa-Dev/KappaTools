@@ -901,7 +901,7 @@ let add_rules_with_conflicts_and_sequential parameters error rule conflicts
     List.fold_left
       (fun (error, rules, i) ((agent, _), (site1, _), (site2, _)) ->
         List.fold_left
-          (fun (error, rules, i) (id, guard, (rule, p)) ->
+          (fun (error, rules, i) (ws, id, guard, (rule, p)) ->
             let error, new_rule, was_changed, is_not_allowed =
               add_site_to_rule parameters error agent site1 site2 rule
             in
@@ -909,18 +909,18 @@ let add_rules_with_conflicts_and_sequential parameters error rule conflicts
               add_param_to_guard guard agent site1 site2 true p guard_p_name
             in
             if is_not_allowed then
-              error, (id, guard_og_rule, (rule, p)) :: rules, i
+              error, (ws, id, guard_og_rule, (rule, p)) :: rules, i
             else if was_changed then (
               let guard_new_rule =
                 add_param_to_guard guard agent site1 site2 false p guard_p_name
               in
               ( error,
-                (id, guard_og_rule, (rule, p))
-                :: (rename_rule id suffix i, guard_new_rule, (new_rule, p))
+                (ws, id, guard_og_rule, (rule, p))
+                :: (ws, rename_rule id suffix i, guard_new_rule, (new_rule, p))
                 :: rules,
                 i + 1 )
             ) else
-              error, (id, guard, (rule, p)) :: rules, i)
+              error, (ws, id, guard, (rule, p)) :: rules, i)
           (error, [], i) rules)
       (error, inital_rules, i) modifications
   in
@@ -998,7 +998,7 @@ let translate_compil parameters error
             Ckappa_sig.ast_no_rate = direct_ast_no_rate;
             Ckappa_sig.original_ast;
             Ckappa_sig.original_ast_no_rate;
-            Ckappa_sig.from_a_biderectional_rule = rule.Ast.bidirectional;
+            Ckappa_sig.from_a_bidirectional_rule = rule.Ast.bidirectional;
           } )
     )
   in
@@ -1040,9 +1040,20 @@ let translate_compil parameters error
         error, alg' :: list)
       (error, []) compil.Ast.observables
   in
+  let add_ws_id_to_guard guard ws_id loc =
+    match loc, ws_id with
+    | None, _ | _, None -> guard
+    | Some loc, Some ws_id ->
+      let guard_name = Ast.working_set_index_to_string ws_id in
+      let guard_param = Logical_formulae.P (guard_name, loc) in
+      (match guard with
+      | None -> Some guard_param
+      | Some guard -> Some (Logical_formulae.AND (guard_param, guard)))
+  in
   let error, _id_set, rules_rev =
     List.fold_left
-      (fun (error, id_set, list) (id, guard, (rule, p)) ->
+      (fun (error, id_set, list) (ws_id, id, guard, (rule, p)) ->
+        let guard = add_ws_id_to_guard guard ws_id (Some p) in
         let error, id_set =
           match id with
           | None -> error, id_set
@@ -1107,24 +1118,32 @@ let translate_compil parameters error
                   Ckappa_sig.original_ast = direct.Ckappa_sig.original_ast;
                   Ckappa_sig.original_ast_no_rate =
                     direct.Ckappa_sig.original_ast_no_rate;
-                  Ckappa_sig.from_a_biderectional_rule = rule.Ast.bidirectional;
+                  Ckappa_sig.from_a_bidirectional_rule = rule.Ast.bidirectional;
                 } )
             in
             ( error,
               id_set,
-              (id, guard, (reverse, p)) :: (id, guard, (direct, p)) :: list )
+              (ws_id, id, guard, (reverse, p))
+              :: (ws_id, id, guard, (direct, p))
+              :: list )
           ) else
-            error, id_set, (id, guard, (direct, p)) :: list)
+            error, id_set, (ws_id, id, guard, (direct, p)) :: list)
       (error, id_set, []) compil.Ast.rules
   in
   let error, init_rev =
     List.fold_left
-      (fun (error, list) (guard, alg_ex, init_t) ->
+      (fun (error, list) (ws_id, (guard, alg_ex, init_t)) ->
+        let loc =
+          match init_t with
+          | Ast.INIT_MIX (_, pos) -> Some pos
+          | Ast.INIT_TOK _ -> None
+        in
+        let guard = add_ws_id_to_guard guard ws_id loc in
         let error, alg =
           alg_with_pos_map (refine_mixture parameters) error alg_ex
         in
         let error, init = refine_init_t parameters error init_t in
-        error, (guard, alg, init) :: list)
+        error, (ws_id, (guard, alg, init)) :: list)
       (error, []) compil.Ast.init
   in
   let error, perturbations_rev, rules_rev =
@@ -1155,7 +1174,7 @@ let translate_compil parameters error
                 | error, Some m' ->
                   ( error,
                     Ast.APPLY (a', (m', p)) :: list,
-                    (None, None, (m', p)) :: rules_rev ))
+                    (None, None, None, (m', p)) :: rules_rev ))
               | Ast.UPDATE (x, y) ->
                 let error, y' =
                   alg_with_pos_map (refine_mixture parameters) error y
@@ -1194,10 +1213,10 @@ let translate_compil parameters error
   let error, rules_rev, _, _ =
     List.fold_left
       (fun (error, list, index_conflict, index_seq)
-           (rule_string, guard, (rule, p)) ->
+           (ws, rule_string, guard, (rule, p)) ->
         let error, rules_with_conflicts, index_conflict, index_seq =
           add_rules_with_conflicts_and_sequential parameters error
-            (rule_string, guard, (rule, p))
+            (ws, rule_string, guard, (rule, p))
             compil.Ast.conflicts compil.Ast.sequential_bonds index_conflict
             index_seq
         in
@@ -1217,6 +1236,8 @@ let translate_compil parameters error
       Ast.tokens = compil.Ast.tokens;
       Ast.volumes = compil.Ast.volumes;
       Ast.guard_param_values = compil.Ast.guard_param_values;
+      Ast.working_set_values = compil.Ast.working_set_values;
+      Ast.nr_working_set_params = compil.Ast.nr_working_set_params;
       Ast.conflicts = compil.Ast.conflicts;
       Ast.sequential_bonds = compil.Ast.sequential_bonds;
     } )

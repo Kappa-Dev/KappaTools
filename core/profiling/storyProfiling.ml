@@ -47,8 +47,12 @@ type step_kind =
   | Global_initialization
   | Domains_initialization
   | Domain_initialization of string
+  | Domains_initialization_update
+  | Domain_initialization_update of string
   | Apply_rule of int
   | Initial_state of int
+  | Initial_states
+  | Initial_state_updates
   | Scan_rule_static of int
   | Scan_rule_dynamic of int
   | Regular_influences
@@ -56,11 +60,18 @@ type step_kind =
   | Merge_influences
   | KaSim_compilation
   | KaSa_precompilation
+  | KaSaIncremental_diff
   | KaSa_lexing
   | KaSa_linking
   | Influence_map of string
   | Internal_influence_map of string
   | LKappa_signature
+  | Reachability_analysis
+  | Incremental_reachability_analysis
+  | Print_reachability_result
+  | Enable_or_disable_rule
+  | Global_initialization_update
+  | Wake_up_computation
 
 let string_of_step_kind x =
   match x with
@@ -92,8 +103,13 @@ let string_of_step_kind x =
   | Domains_initialization -> "Domains initialization"
   | Domain_initialization string ->
     Printf.sprintf "Domain initialization (%s)" string
+  | Domains_initialization_update -> "Domain updates"
+  | Domain_initialization_update string ->
+    Printf.sprintf "Domain update (%s)" string
   | Apply_rule int -> Printf.sprintf "Apply rule %i" int
   | Initial_state int -> Printf.sprintf "Initial state %i" int
+  | Initial_states -> Printf.sprintf "Initial states computation"
+  | Initial_state_updates -> Printf.sprintf "Add new initial states computation"
   | Scan_rule_static int -> Printf.sprintf "Scan rule %i (static)" int
   | Scan_rule_dynamic int -> Printf.sprintf "Scan rule %i (dynamic)" int
   | Regular_influences -> Printf.sprintf "Regular influences computation"
@@ -102,12 +118,23 @@ let string_of_step_kind x =
   | Merge_influences -> Printf.sprintf "Merging influences"
   | KaSim_compilation -> Printf.sprintf "KaSim frontend"
   | KaSa_precompilation -> Printf.sprintf "KaSa precompilation"
+  | KaSaIncremental_diff -> Printf.sprintf "IncrementalKaSa calculate diff"
   | KaSa_lexing -> Printf.sprintf "KaSa Lexing"
   | KaSa_linking -> Printf.sprintf "KaSa Linking"
   | Influence_map string -> Printf.sprintf "Influence map (%s)" string
   | Internal_influence_map string ->
     Printf.sprintf "Influence map (internal %s)" string
   | LKappa_signature -> Printf.sprintf "LKappa signature"
+  | Reachability_analysis ->
+    Printf.sprintf "Compute fixpoint of reachability analysis"
+  | Incremental_reachability_analysis ->
+    Printf.sprintf "Restart fixpoint computation for the reachability analysis"
+  | Print_reachability_result ->
+    Printf.sprintf "Print result of reachability analysis"
+  | Enable_or_disable_rule -> Printf.sprintf "Enable or disable a rule"
+  | Global_initialization_update ->
+    Printf.sprintf "Update global initialization"
+  | Wake_up_computation -> Printf.sprintf "Compute dynamic table"
 
 let print_step_kind parameters x =
   Loggers.print_cell
@@ -283,19 +310,24 @@ module StoryStats : StoryStats = struct
   let is_dummy step_kind =
     match step_kind with
     | Dummy -> true
-    | Beginning | Collect_traces | Causal_compression | Weak_compression
-    | Strong_compression | Partial_order_reduction | Siphon_detection
-    | Decompose_initial_state | Agent_ids_disambiguation
+    | Wake_up_computation | Beginning | Collect_traces | Causal_compression
+    | Weak_compression | Strong_compression | Partial_order_reduction
+    | Siphon_detection | Decompose_initial_state | Agent_ids_disambiguation
     | Pseudo_inverse_deletion | Remove_events_after_last_observable
     | Compression | Build_grid | Build_configuration | Transitive_closure
     | Graph_reduction | Graph_conversion | Cannonic_form_computation
     | Store_trace | Removing_blacklisted_events | Blacklisting_events
-    | Global_initialization | Domains_initialization | Regular_influences
+    | Global_initialization | Domains_initialization
+    | Domains_initialization_update | Regular_influences
     | Side_effects_influences | Merge_influences | KaSim_compilation
     | KaSa_precompilation | KaSa_lexing | KaSa_linking | LKappa_signature
     | Iteration _ | Story _ | Domain_initialization _ | Apply_rule _
-    | Initial_state _ | Scan_rule_static _ | Scan_rule_dynamic _
-    | Influence_map _ | Internal_influence_map _ ->
+    | Initial_state _ | Initial_states | Scan_rule_static _
+    | Scan_rule_dynamic _ | Influence_map _ | Internal_influence_map _
+    | Reachability_analysis | Print_reachability_result | Enable_or_disable_rule
+    | Global_initialization_update | Domain_initialization_update _
+    | Initial_state_updates | Incremental_reachability_analysis
+    | KaSaIncremental_diff ->
       false
 
   let add_event parameter error step_kind f log_info =
@@ -358,8 +390,10 @@ module StoryStats : StoryStats = struct
           if next_depth = 1 then
             Exception.warn parameter error __POS__
               ~message:
-                "Inconsistent profiling information, depth should not be equal \
-                 to 1 when closing an event"
+                (Format.sprintf
+                   "Inconsistent profiling information, depth should not be \
+                    equal to 1 when closing the event %s"
+                   (string_of_step_kind step_kind))
               (Failure "Depth=1 in close_event") ()
           else
             error, ()

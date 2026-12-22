@@ -14,12 +14,18 @@
 
 module Int_Set_and_Map = Map_wrapper.Make (Mods.IntSetMap)
 
-let local_trace = true
+let hack_to_separate_sites_id_from_guard_id =
+  Boolean_mvbdu.hack_to_separate_sites_id_from_guard_id
+
+(* It would be better to use a Sum type to distinguish them *)
+(* The hack is useless when nsites > hack_to_separate_sites_id_from_guard_id *)
+let local_trace = false
 let _ = local_trace
 
 type position = Loc.t
 type agent_name = string
 type guard_name = string
+type rule_label = string
 type site_name = string
 type internal_state = string
 type counter_name = string
@@ -33,6 +39,7 @@ type c_link_value = int
 type c_counter_name = int
 type binding_state = Free | Lnk_type of agent_name * site_name
 type c_guard_parameter = int
+type c_working_set_index = int
 type c_site_or_guard_p = Site of c_site_name | Guard_p of c_guard_parameter
 
 type c_mvbdu_var =
@@ -118,7 +125,7 @@ type 'pattern rule = {
   ast_no_rate: string;
   original_ast: string;
   original_ast_no_rate: string;
-  from_a_biderectional_rule: bool;
+  from_a_bidirectional_rule: bool;
 }
 
 type ('pattern, 'rule) perturbation =
@@ -200,13 +207,14 @@ let state_index_of_int (a : int) : c_state = a
 let int_of_state_index (a : c_state) : int = a
 let string_of_state_index (a : c_state) : string = string_of_int a
 let guard_parameter_of_int (a : int) : c_guard_parameter = a
+let working_set_index_of_int (a : int) : c_working_set_index = a
 let mvbdu_var_of_int (a : int) : c_mvbdu_var = a
 let int_of_mvbdu_var (a : c_mvbdu_var) : int = a
 let mvbdu_var_of_site (a : c_site_name) : c_mvbdu_var = a
 
 let mvbdu_var_of_guard (a : c_guard_parameter) (nsites : c_site_name) :
     c_mvbdu_var =
-  a + nsites
+  a + max nsites hack_to_separate_sites_id_from_guard_id
 
 let mvbdu_var_of_site_or_guard_p (a : c_site_or_guard_p) (nsites : c_site_name)
     : c_mvbdu_var =
@@ -215,9 +223,11 @@ let mvbdu_var_of_site_or_guard_p (a : c_site_or_guard_p) (nsites : c_site_name)
   | Guard_p s -> mvbdu_var_of_guard s nsites
 
 let int_of_guard_parameter (a : c_guard_parameter) : int = a
+let int_of_working_set_index (a : c_working_set_index) : int = a
 
 let site_or_guard_p_of_mvbdu_var (a : c_mvbdu_var) (nsites : c_site_name) :
     c_site_or_guard_p =
+  let nsites = max nsites hack_to_separate_sites_id_from_guard_id in
   if a < nsites then
     Site a
   else
@@ -241,6 +251,9 @@ let agent_id_of_int (a : int) : c_agent_id = a
 let string_of_agent_id (a : c_agent_id) : string = string_of_int a
 let string_of_c_link_value (a : c_link_value) : string = string_of_int a
 
+let string_of_working_set_index (a : c_working_set_index) : string =
+  string_of_int a
+
 let bool_of_state_index parameter error (a : c_state) =
   match a with
   | 0 -> error, false
@@ -257,8 +270,20 @@ let get_agent_color n_sites parameters =
     (Remanent_parameters.get_agent_color_array parameters)
     (Remanent_parameters.get_agent_color_def parameters)
 
-let get_list_of_guard_parameters nr_guard_parameters =
-  List.init (int_of_guard_parameter nr_guard_parameters) guard_parameter_of_int
+let get_list_of_guard_parameters ?starting nr_guard_parameters =
+  match starting with
+  | None ->
+    List.init
+      (int_of_guard_parameter nr_guard_parameters)
+      guard_parameter_of_int
+  | Some starting_point ->
+    let rec aux k acc =
+      if k < starting_point then
+        acc
+      else
+        aux (k - 1) (guard_parameter_of_int k :: acc)
+    in
+    aux (nr_guard_parameters - 1) []
 
 (***************************************************************)
 (*RENAME*)
@@ -938,6 +963,13 @@ module MvbduVar_map_and_set = Map_wrapper.Make (SetMap.Make (struct
   let print = Format.pp_print_int
 end))
 
+module Rule_label_map_and_set = Map_wrapper.Make (SetMap.Make (struct
+  type t = rule_label
+
+  let compare = compare
+  let print = Format.pp_print_string
+end))
+
 type c_interface = c_port Site_map_and_set.Map.t
 
 type c_proper_agent = {
@@ -1094,6 +1126,13 @@ module Rule_id_nearly_Inf_Int_storage_Imperatif :
 module Rule_id_quick_nearly_Inf_Int_storage_Imperatif :
   Int_storage.Storage with type key = c_rule_id and type dimension = int =
   Int_storage.Quick_key_list (Rule_id_nearly_Inf_Int_storage_Imperatif)
+
+module Ws_index_map_and_set = Map_wrapper.Make (SetMap.Make (struct
+  type t = c_working_set_index
+
+  let compare = compare
+  let print = Format.pp_print_int
+end))
 
 module Agent_type_site_nearly_Inf_Int_Int_storage_Imperatif_Imperatif :
   Int_storage.Storage
@@ -1370,6 +1409,7 @@ module Views_bdu :
 module Views_intbdu = Mvbdu_wrapper.Internalize (Views_bdu)
 
 type side_effects = {
+  (* TO DO -> Guards ? *)
   not_seen_yet:
     (c_agent_name * c_site_name * c_state) AgentsSiteState_map_and_set.Map.t;
   seen: AgentSiteState_map_and_set.Set.t;
@@ -1381,49 +1421,10 @@ let empty_side_effects =
     seen = AgentSiteState_map_and_set.Set.empty;
   }
 
-(*****************************************************************************)
-(*MVBDU OF THE GUARDS*)
-(*****************************************************************************)
-
-(* bdu operations that restrict the values of the guard parameters to 0 and 1*)
-
-(** Returns the disjunction of the two mvbdus but the values of each variable are restricted to the values 0 and 1.
-Used for the boolean guard parameters. *)
-let mvbdu_or_for_guards parameters handler_bdu error mvbdu1 mvbdu2
-    bdu_restriction =
-  let error, handler_bdu, or_bdu =
-    Views_bdu.mvbdu_or parameters handler_bdu error mvbdu1 mvbdu2
-  in
-  (*all guard parameters must have value 0 or 1*)
-  Views_bdu.mvbdu_and parameters handler_bdu error or_bdu bdu_restriction
-
-let mvbdu_and_for_guards parameters handler_bdu error mvbdu1 mvbdu2 =
-  Views_bdu.mvbdu_and parameters handler_bdu error mvbdu1 mvbdu2
-
-let mvbdu_not_for_guards parameters handler_bdu error mvbdu bdu_restriction =
-  let error, handler_bdu, not_bdu =
-    Views_bdu.mvbdu_not parameters handler_bdu error mvbdu
-  in
-  (*all guard parameters must have value 0 or 1*)
-  Views_bdu.mvbdu_and parameters handler_bdu error not_bdu bdu_restriction
-
-let mvbdu_is_true_for_guards parameters handler_bdu error mvbdu bdu_restriction
-    =
-  let error, handler_bdu, inter_mvbdu =
-    Views_bdu.mvbdu_and parameters handler_bdu error mvbdu bdu_restriction
-  in
-  error, handler_bdu, Views_bdu.equal inter_mvbdu bdu_restriction
-
-let mvbdu_is_false_for_guards parameters handler_bdu error mvbdu =
-  let error, handler_bdu, mvbdu_false =
-    Views_bdu.mvbdu_false parameters handler_bdu error
-  in
-  error, handler_bdu, Views_bdu.equal mvbdu mvbdu_false
-
 (**Returns the bdu representation of the guard, and a bdu that maps each guard parameter of the guard to 1 or 0.
 This second bdu is used to restrict the bdus that are calculated by using "or" and "not"
 to valid bdus where the values of the guards can only be 0 and 1. *)
-let guard_to_bdu parameters error handler_bdu guard bdu_restriction nsites =
+let guard_to_bdu parameters error handler_bdu guard nsites =
   let rec aux error handler_bdu guard =
     match guard with
     | Logical_formulae.True -> Views_bdu.mvbdu_true parameters handler_bdu error
@@ -1438,36 +1439,130 @@ let guard_to_bdu parameters error handler_bdu guard bdu_restriction nsites =
         association_list
     | Logical_formulae.NOT g1 ->
       let error, handler_bdu, mvbdu1 = aux error handler_bdu g1 in
-      mvbdu_not_for_guards parameters handler_bdu error mvbdu1 bdu_restriction
+      Views_bdu.mvbdu_not parameters handler_bdu error mvbdu1
     | Logical_formulae.AND (g1, g2) ->
       let error, handler_bdu, mvbdu1 = aux error handler_bdu g1 in
       let error, handler_bdu, mvbdu2 = aux error handler_bdu g2 in
-      mvbdu_and_for_guards parameters handler_bdu error mvbdu1 mvbdu2
+      Views_bdu.mvbdu_and parameters handler_bdu error mvbdu1 mvbdu2
     | Logical_formulae.OR (g1, g2) ->
       let error, handler_bdu, mvbdu1 = aux error handler_bdu g1 in
       let error, handler_bdu, mvbdu2 = aux error handler_bdu g2 in
       let error, handler, result =
-        mvbdu_or_for_guards parameters handler_bdu error mvbdu1 mvbdu2
-          bdu_restriction
+        Views_bdu.mvbdu_or parameters handler_bdu error mvbdu1 mvbdu2
       in
+
       error, handler, result
     | Logical_formulae.IMPLY (g1, g2) ->
       let error, handler_bdu, mvbdu1 = aux error handler_bdu g1 in
       let error, handler_bdu, not_mvbdu1 =
-        mvbdu_not_for_guards parameters handler_bdu error mvbdu1 bdu_restriction
+        Views_bdu.mvbdu_not parameters handler_bdu error mvbdu1
       in
       let error, handler_bdu, mvbdu2 = aux error handler_bdu g2 in
       let error, handler, result =
-        mvbdu_or_for_guards parameters handler_bdu error not_mvbdu1 mvbdu2
-          bdu_restriction
+        Views_bdu.mvbdu_or parameters handler_bdu error not_mvbdu1 mvbdu2
       in
       error, handler, result
   in
   aux error handler_bdu guard
 
-let guard_to_bdu_opt parameters error handler_bdu guard bdu_restriction nsites =
+let guard_to_bdu_opt parameters error handler_bdu guard nsites =
   match guard with
   | None -> Views_bdu.mvbdu_true parameters handler_bdu error
-  | Some g -> guard_to_bdu parameters error handler_bdu g bdu_restriction nsites
+  | Some g -> guard_to_bdu parameters error handler_bdu g nsites
 
 (*****************************************************************************)
+
+let rename_pos_link rename link =
+  match link with
+  | LNK_VALUE (c_agent_id, agent_name, site_name, c_link_value, loc) ->
+    LNK_VALUE
+      ( c_agent_id,
+        agent_name,
+        site_name,
+        c_link_value,
+        Loc.rename_loc rename loc )
+  | LNK_ANY pos -> LNK_ANY (Loc.rename_loc rename pos)
+  | LNK_SOME pos -> LNK_SOME (Loc.rename_loc rename pos)
+  | LNK_TYPE (a, b) ->
+    LNK_TYPE (Loc.rename_pos_flat rename a, Loc.rename_pos_flat rename b)
+  | FREE | LNK_MISSING -> link
+
+let rename_pos_port rename (port : port) =
+  {
+    port_name = port.port_name;
+    port_int = port.port_int;
+    port_link = rename_pos_link rename port.port_link;
+    port_free = port.port_free;
+  }
+
+let rec rename_pos_interface rename_pos_counter rename interface =
+  match interface with
+  | EMPTY_INTF -> interface
+  | PORT_SEP (port, interface) ->
+    PORT_SEP
+      ( rename_pos_port rename port,
+        rename_pos_interface rename_pos_counter rename interface )
+  | COUNTER_SEP (counter, interface) ->
+    COUNTER_SEP
+      ( rename_pos_counter rename counter,
+        rename_pos_interface rename_pos_counter rename interface )
+
+let rename_pos_parametric_agent rename_pos_counter rename parametric_agent =
+  {
+    agent_name = parametric_agent.agent_name;
+    ag_intf =
+      rename_pos_interface rename_pos_counter rename parametric_agent.ag_intf;
+    agent_name_pos = Loc.rename_loc rename parametric_agent.agent_name_pos;
+  }
+
+let rename_pos_counter _rename c = c
+let rename_pos_counter_sig _rename c = c
+let rename_pos_agent = rename_pos_parametric_agent rename_pos_counter
+let rename_pos_agent_sig = rename_pos_parametric_agent rename_pos_counter_sig
+
+let rec rename_pos_mixture rename mixture =
+  match mixture with
+  | SKIP mix -> SKIP (rename_pos_mixture rename mix)
+  | COMMA (agent, mixture) ->
+    COMMA (rename_pos_agent rename agent, rename_pos_mixture rename mixture)
+  | DOT (agent_id, agent, mixture) ->
+    DOT
+      ( agent_id,
+        rename_pos_agent rename agent,
+        rename_pos_mixture rename mixture )
+  | PLUS (agent_id, agent, mixture) ->
+    PLUS
+      ( agent_id,
+        rename_pos_agent rename agent,
+        rename_pos_mixture rename mixture )
+  | EMPTY_MIX -> EMPTY_MIX
+
+let rename_pos_rule rename_pos_pattern rename rule =
+  {
+    rule with
+    position = Loc.rename_loc rename rule.position;
+    prefix = rule.prefix;
+    interprete_delta = rule.interprete_delta;
+    lhs = rename_pos_pattern rename rule.lhs;
+    rhs = rename_pos_pattern rename rule.rhs;
+    k_def =
+      Loc.rename_pos
+        (Alg_expr_extra.rename_pos_alg_expr rename_pos_pattern (fun _ a -> a))
+        rename rule.k_def;
+    k_un =
+      Loc.rename_pos_opt
+        (Loc.rename_pos
+           (Alg_expr_extra.rename_pos_alg_expr rename_pos_pattern (fun _ a -> a)))
+        rename rule.k_un;
+  }
+
+let rename_pos_perturbation_with_errors rename_pos_pattern rename_pos_rule =
+  Ast.rename_pos_perturbation_with_errors rename_pos_pattern rename_pos_pattern
+    (fun _ e _ a -> e, a)
+    rename_pos_rule
+
+let rename_pos_compil =
+  Ast.rename_pos_compil rename_pos_agent rename_pos_agent_sig rename_pos_mixture
+    rename_pos_mixture
+    (fun _ a -> a)
+    (rename_pos_rule rename_pos_mixture)

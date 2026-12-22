@@ -1,9 +1,10 @@
 val model :
-  Lexing.lexbuf ->
-  (int * Ast.parsing_instruction list) * string Loc.annoted list
+  Lexing.lexbuf -> Ast.parsing_instruction list * string Loc.annoted list
 
 val compile :
   Format.formatter ->
+  all_rules_in_ws:bool ->
+  rules_in_ws:int list ->
   ( Ast.agent,
     Ast.agent_sig,
     Ast.mixture,

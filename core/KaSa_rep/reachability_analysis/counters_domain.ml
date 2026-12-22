@@ -24,6 +24,8 @@ functor
   (MI : Mat_inter.Mat_inter with type var = Occu1.trans)
   ->
   struct
+    let domain_name = "counter"
+
     type static_information = {
       global_static_information: Analyzer_headers.global_static_information;
       local_static_information: Counters_domain_type.static;
@@ -147,8 +149,8 @@ functor
     (*rule*)
     (*****************************************************************)
 
-    let compute_local_static_information global_static_information _dynamic
-        error =
+    let compute_local_static_information ?patch global_static_information
+        _dynamic error =
       let parameters =
         Analyzer_headers.get_parameter global_static_information
       in
@@ -157,8 +159,8 @@ functor
         Analyzer_headers.get_kappa_handler global_static_information
       in
       let error, local_static_information =
-        Counters_domain_static.compute_static parameters error kappa_handler
-          compil
+        Counters_domain_static.compute_static ?patch parameters error
+          kappa_handler compil
       in
       let static = { global_static_information; local_static_information } in
       error, static
@@ -167,31 +169,42 @@ functor
     (*rules*)
     (****************************************************************)
 
-    let initialize static dynamic error =
+    let initialize ?patch ~modified_agents static dynamic error =
       let parameters = Analyzer_headers.get_parameter static in
+      let (error, local), patch_static =
+        match patch with
+        | None ->
+          let error, store_value =
+            Ckappa_sig
+            .Agent_type_site_quick_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
+            .create parameters error (0, 0)
+          in
+          (error, { dummy = (); store_value }), None
+        | Some (a, local, b) ->
+          ( (error, local),
+            Some (a.local_static_information, (b : Diff.new_indexs)) )
+      in
+      let dynamic = { global = dynamic; local } in
+      let patch = patch_static in
       let error, static =
-        compute_local_static_information static dynamic error
+        compute_local_static_information ?patch static dynamic error
       in
-      let error, store_value =
-        Ckappa_sig
-        .Agent_type_site_quick_nearly_Inf_Int_Int_storage_Imperatif_Imperatif
-        .create parameters error (0, 0)
-      in
-      let init_local_dynamic_information = { dummy = (); store_value } in
-      let dynamic =
-        { global = dynamic; local = init_local_dynamic_information }
-      in
-      error, static, dynamic, []
+      error, static, dynamic, modified_agents, []
 
     (* fold over all the rules, all the tuples of interest, all the sites in
        these tuples, and apply the function Common_static.add_dependency_site_rule
        to update the wake_up relation *)
-    let complete_wake_up_relation static error wake_up =
+    let complete_wake_up_relation ?patch static error wake_up =
+      let start =
+        match patch with
+        | None -> Ckappa_sig.rule_id_of_int 0
+        | Some a -> a.Diff.next_rule
+      in
       let parameters = get_parameter static in
       let rule_restriction = get_rule_restriction static in
       let packs = get_packs static in
-      Ckappa_sig.Rule_id_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
-        error
+      Ckappa_sig.Rule_id_quick_nearly_Inf_Int_storage_Imperatif.fold ~start
+        parameters error
         (fun parameters error rule_id agent_map wake_up ->
           let error, rule = get_rule parameters error static rule_id in
           match rule with
@@ -401,63 +414,71 @@ functor
       in
       error, prod
 
-    let add_initial_state static dynamic error species =
-      let parameters = get_parameter static in
-      let compil = get_compil static in
-      let kappa_handler = get_kappa_handler static in
-      let packs = get_packs static in
-      let event_list = [] in
-      let dump_title () =
-        if
-          local_trace
-          || Remanent_parameters.get_dump_reachability_analysis_diff parameters
-        then (
-          let () =
-            Loggers.fprintf
-              (Remanent_parameters.get_logger parameters)
-              "%sUpdate information about counters"
-              (Remanent_parameters.get_prefix parameters)
-          in
-          let () =
+    let add_initial_state ~new_init ?patch ?modified_agents static dynamic error
+        species =
+      if not new_init then
+        error, dynamic, []
+      else (
+        let _ = modified_agents, new_init, patch in
+        let parameters = get_parameter static in
+        let compil = get_compil static in
+        let kappa_handler = get_kappa_handler static in
+        let packs = get_packs static in
+        let event_list = [] in
+        let dump_title () =
+          if
+            local_trace
+            || Remanent_parameters.get_dump_reachability_analysis_diff
+                 parameters
+          then (
+            let () =
+              Loggers.fprintf
+                (Remanent_parameters.get_logger parameters)
+                "%sUpdate information about counters"
+                (Remanent_parameters.get_prefix parameters)
+            in
+            let () =
+              Loggers.print_newline (Remanent_parameters.get_logger parameters)
+            in
             Loggers.print_newline (Remanent_parameters.get_logger parameters)
-          in
-          Loggers.print_newline (Remanent_parameters.get_logger parameters)
-        ) else
-          ()
-      in
-      (*parallel bonds in the initial states*)
-      let error, (dynamic, event_list) =
-        let enriched_init = species.Cckappa_sig.e_init_c_mixture in
-        Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold
-          parameters error
-          (fun parameters error _ag_id ag (dynamic, event_list) ->
-            match ag with
-            | Cckappa_sig.Ghost | Cckappa_sig.Unknown_agent _
-            | Cckappa_sig.Dead_agent _ ->
-              Exception.warn parameters error __POS__ Exit (dynamic, event_list)
-            | Cckappa_sig.Agent ag ->
-              let agent_type = ag.Cckappa_sig.agent_name in
-              let error, assignements =
-                Counters_domain_static.convert_view parameters error
-                  kappa_handler compil packs agent_type
-                  (Some (Cckappa_sig.Agent ag))
-              in
-              let error, dynamic, event_list =
-                List.fold_left
-                  (fun (error, dynamic, event_list)
-                       ((agent_type, counter), assignement) ->
-                    let error, prod =
-                      prod_of_assignement parameters error assignement
-                    in
-                    new_union static dynamic error dump_title agent_type counter
-                      prod event_list)
-                  (error, dynamic, event_list)
-                  assignements
-              in
-              error, (dynamic, event_list))
-          enriched_init.Cckappa_sig.views (dynamic, event_list)
-      in
-      error, dynamic, event_list
+          ) else
+            ()
+        in
+        (*parallel bonds in the initial states*)
+        let error, (dynamic, event_list) =
+          let enriched_init = species.Cckappa_sig.e_init_c_mixture in
+          Ckappa_sig.Agent_id_quick_nearly_Inf_Int_storage_Imperatif.fold
+            parameters error
+            (fun parameters error _ag_id ag (dynamic, event_list) ->
+              match ag with
+              | Cckappa_sig.Ghost | Cckappa_sig.Unknown_agent _
+              | Cckappa_sig.Dead_agent _ ->
+                Exception.warn parameters error __POS__ Exit
+                  (dynamic, event_list)
+              | Cckappa_sig.Agent ag ->
+                let agent_type = ag.Cckappa_sig.agent_name in
+                let error, assignements =
+                  Counters_domain_static.convert_view parameters error
+                    kappa_handler compil packs agent_type
+                    (Some (Cckappa_sig.Agent ag))
+                in
+                let error, dynamic, event_list =
+                  List.fold_left
+                    (fun (error, dynamic, event_list)
+                         ((agent_type, counter), assignement) ->
+                      let error, prod =
+                        prod_of_assignement parameters error assignement
+                      in
+                      new_union static dynamic error dump_title agent_type
+                        counter prod event_list)
+                    (error, dynamic, event_list)
+                    assignements
+                in
+                error, (dynamic, event_list))
+            enriched_init.Cckappa_sig.views (dynamic, event_list)
+        in
+        error, dynamic, event_list
+      )
 
     (*************************************************************)
     (* if a parallel bound occurs on the lhs, check that this is possible *)
@@ -773,7 +794,7 @@ functor
         error, dynamic, (precondition, event_list)
 
     let apply_one_side_effect static dynamic error _rule_id
-        (_, (agent, site, state)) precondition =
+        (_, (agent, site, (state, _))) precondition =
       let parameters = get_parameter static in
       let backward = get_backward_pointers static in
       let dump_title () =
@@ -1050,11 +1071,11 @@ functor
       let counters_set = get_counters_set static in
       (*------------------------------------------------------------------*)
       (*internal constraint list*)
-      let internal_constraints_list =
-        Remanent_state.get_internal_constraints_list kasa_state
+      let internal_constraint_list =
+        Remanent_state.get_internal_constraint_list kasa_state
       in
-      let error, internal_constraints_list =
-        match internal_constraints_list with
+      let error, internal_constraint_list =
+        match internal_constraint_list with
         | None -> Exception.warn parameters error __POS__ Exit []
         | Some l -> error, l
       in
@@ -1114,15 +1135,17 @@ functor
           counters_set (error, current_list)
       in
       let pair_list =
-        (domain_name, List.rev current_list) :: internal_constraints_list
+        (domain_name, List.rev current_list) :: internal_constraint_list
       in
       let kasa_state =
-        Remanent_state.set_internal_constraints_list pair_list kasa_state
+        Remanent_state.set_internal_constraint_list pair_list kasa_state
       in
       error, dynamic, kasa_state
 
     let get_dead_rules _static _dynamic = Analyzer_headers.dummy_dead_rules
     let get_side_effects _static _dynamic = Analyzer_headers.dummy_side_effects
+    let enable_or_disable_rule static dynamic error _ = error, dynamic, static
+    let map_mvbdu _f errors static dynamic = errors, (static, dynamic)
   end
 
 module Domain_affine_equalities_and_intervalles = Functor (Mat_inter.Mat_int)

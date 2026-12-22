@@ -16,6 +16,31 @@ module type Type = sig
 
   val init : ?compil:Ast.parsing_compil -> unit -> state
 
+  val patch :
+    ?compil:Ast.parsing_compil ->
+    old_file_name:string ->
+    summary:
+      ( Ast.rule Ast.compil_rule,
+        (Ast.mixture, Ast.mixture, string) Ast.init_statement,
+        Ast.agent_sig )
+      Diff.summary ->
+    state ->
+    ( Ast.rule Ast.compil_rule,
+      (Ast.mixture, Ast.mixture, string) Ast.init_statement,
+      Ast.agent_sig )
+    Diff.summary
+    * state
+
+  val summarize_from_ast :
+    state ->
+    state
+    * ( Ast.rule Ast.compil_rule,
+        (Ast.mixture, Ast.mixture, string) Ast.init_statement,
+        Ast.agent_sig )
+      Diff.summary
+
+  val get_compilation : state -> state * Ast.parsing_compil
+
   val get_contact_map :
     ?accuracy_level:Public_data.accuracy_level ->
     state ->
@@ -60,8 +85,10 @@ module type Type = sig
   val get_conditionally_dead_rules : state -> state * Yojson.Basic.t
   val get_dead_agents : state -> state * Yojson.Basic.t
   val get_conditionally_dead_agents : state -> state * Yojson.Basic.t
+  val get_working_set_elements : state -> state * Yojson.Basic.t
+  val enable_or_disable_rule : state -> int -> bool -> state
   val get_separating_transitions : state -> state * Yojson.Basic.t
-  val get_constraints_list : state -> state * Yojson.Basic.t
+  val get_constraint_list : state -> state * Yojson.Basic.t
 
   val get_errors :
     state -> Exception_without_parameter.exceptions_caught_and_uncaught
@@ -75,7 +102,7 @@ module type Type = sig
     * Public_data.contact_map Public_data.AccuracyMap.t
     * Public_data.influence_map Public_data.AccuracyMap.t
     * Public_data.dead_rules option
-    * Remanent_state.constraints_list option
+    * Remanent_state.constraint_list option
     * Public_data.separating_transitions option
 end
 
@@ -88,6 +115,15 @@ functor
 
     let init ?compil () =
       init ?compil ~called_from:Remanent_parameters_sig.Server ()
+
+    let patch ?compil ~old_file_name ~summary state =
+      let summary, state =
+        patch ~do_not_restart_fixpoint_computation:false ?compil
+          ~called_from:Remanent_parameters_sig.Server ~old_file_name ~summary
+          state
+      in
+      let state, _ = get_reachability_analysis state in
+      summary, state
 
     let get_contact_map ?(accuracy_level = Public_data.Low) state =
       let state, cm = get_contact_map ~accuracy_level state in
@@ -114,7 +150,12 @@ functor
       state, Public_data.nodes_of_influence_map_to_json (accuracy_level, nodes)
 
     let default_origin_of_influence_map state =
-      refined_node_of_flattened_id state 0
+      let state, nrules = nrules state in
+      let state, nvars = nvars state in
+      if nrules = 0 && nvars = 0 then
+        state, None
+      else
+        refined_node_of_flattened_id state 0
 
     let short_default_origin_of_influence_map state =
       let state, origin_opt = default_origin_of_influence_map state in
@@ -131,14 +172,24 @@ functor
 
     let get_local_influence_map ?(accuracy_level = Public_data.Low) ?bwd ?fwd
         ~total ?origin state =
-      let state, flattened_id =
-        flattened_id_of_short_node_opt_or_default_origin state origin
+      let state, origin, influence_map =
+        let state, nrules = nrules state in
+        let state, nvars = nvars state in
+        if nvars = 0 && nrules = 0 && origin = None then
+          state, None, Public_data.empty_influence_map
+        else (
+          let state, flattened_id =
+            flattened_id_of_short_node_opt_or_default_origin state origin
+          in
+          let node_id = Ckappa_sig.rule_id_of_int flattened_id in
+          let state, influence_map =
+            get_local_influence_map ~accuracy_level ?fwd ?bwd ~total node_id
+              state
+          in
+          let state, id = refined_node_of_flattened_id state flattened_id in
+          state, id, influence_map
+        )
       in
-      let node_id = Ckappa_sig.rule_id_of_int flattened_id in
-      let state, influence_map =
-        get_local_influence_map ~accuracy_level ?fwd ?bwd ~total node_id state
-      in
-      let state, origin = refined_node_of_flattened_id state flattened_id in
       ( state,
         Public_data.local_influence_map_to_json
           (accuracy_level, total, bwd, fwd, origin, influence_map) )
@@ -199,7 +250,8 @@ functor
 
     let get_dead_agents state =
       let state, agents = get_dead_agents state in
-      state, Public_data.json_of_dead_agents agents
+      let of_int a = JsonUtil.of_int (Ckappa_sig.int_of_rule_id a) in
+      state, Public_data.json_of_dead_agents of_int JsonUtil.of_int agents
 
     let get_conditionally_dead_rules state =
       let state, rules = get_conditionally_dead_rules state in
@@ -207,13 +259,24 @@ functor
 
     let get_conditionally_dead_agents state =
       let state, agents = get_conditionally_dead_agents state in
-      state, Public_data.conditionally_dead_agents_to_json agents
+      ( state,
+        Public_data.conditionally_dead_agents_to_json Ckappa_sig.rule_id_to_json
+          JsonUtil.of_int agents )
+
+    let get_working_set_elements state =
+      let state, rules = get_working_set_elements state in
+      state, Public_data.working_set_elements_to_json rules
+
+    let enable_or_disable_rule state ws_id bool =
+      enable_or_disable_rule bool false
+        [ Ckappa_sig.working_set_index_of_int ws_id ]
+        state
 
     let get_separating_transitions state =
       let state, separating_transitions = get_separating_transitions state in
       state, Public_data.separating_transitions_to_json separating_transitions
 
-    let get_constraints_list state = get_constraints_list_to_json state
+    let get_constraint_list state = get_constraint_list_to_json state
 
     let get_errors_json state =
       let error = get_errors state in

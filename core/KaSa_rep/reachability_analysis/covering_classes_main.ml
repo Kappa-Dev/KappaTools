@@ -14,6 +14,43 @@
 
 let trace = false
 
+let compute_cv_max ?start_cv parameters error agent_type =
+  match start_cv with
+  | None -> error, -1
+  | Some a ->
+    (match
+       Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.get parameters
+         error agent_type a
+     with
+    | error, None -> error, -1
+    | error, Some i -> error, Covering_classes_type.int_of_cv_id i)
+
+let ignore_cv ~cv_max cv_id =
+  compare (Covering_classes_type.int_of_cv_id cv_id) cv_max < 0
+
+let is_new_rule ~start k =
+  match start with
+  | None -> true
+  | Some max_rule -> compare k max_rule > 0
+
+let see_agent ~modified_agents parameters error agent_type =
+  let a, _ = modified_agents in
+  let error, a =
+    Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set parameters
+      error agent_type true a
+  in
+  error, (a, true)
+
+let is_there_new_cv ~modified_agents = snd modified_agents
+
+let is_there_new_cv_in_agent ~modified_agents parameters error agent =
+  match
+    Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.unsafe_get
+      parameters error agent (fst modified_agents)
+  with
+  | error, None -> error, false
+  | error, Some a -> error, a
+
 (*******************************************************************************)
 let compare_unit_covering_class_id _ _ = Covering_classes_type.dummy_cv_id
 
@@ -200,8 +237,8 @@ let scan_rule_covering_classes parameters error kappa_handler rule classes =
 (***************************************************************************)
 (*RULES*)
 
-let scan_rule_set_covering_classes parameters error handler rules =
-  let n_agents = handler.Cckappa_sig.nagents in
+let scan_rule_set_covering_classes ?start parameters error kappa_handler rules =
+  let n_agents = kappa_handler.Cckappa_sig.nagents in
   let error, init_modif_map =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
     .create_biggest_key parameters error n_agents
@@ -210,32 +247,59 @@ let scan_rule_set_covering_classes parameters error handler rules =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
     .create_biggest_key parameters error n_agents
   in
+  let last_site parameters error ag =
+    match start with
+    | None -> error, Ckappa_sig.site_name_of_int (-1)
+    | Some new_index ->
+      (match new_index.Diff.next_site_per_agent with
+      | None -> error, Ckappa_sig.site_name_of_int (-1)
+      | Some a ->
+        (match
+           Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.unsafe_get
+             parameters error ag a
+         with
+        | error, None ->
+          if compare ag new_index.Diff.next_agent >= 0 then
+            error, Ckappa_sig.site_name_of_int (-1)
+          else
+            Exception.warn parameters error __POS__
+              ~message:"This agent should be in the data-structure" Exit
+              (Ckappa_sig.site_name_of_int (-1))
+        | error, Some a -> error, a))
+  in
   (*----------------------------------------------------------------------*)
   (* add each singleton as a covering class *)
   let error, init_class =
     Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.fold parameters error
       (fun parameters error agent_type b init_class ->
+        let error, last_site = last_site parameters error agent_type in
         Ckappa_sig.Dictionary_of_sites.fold
           (fun _ _ b (error, init_class) ->
-            let error, bool =
-              Handler.is_counter parameters error handler agent_type b
-            in
-            if bool then
+            if Ckappa_sig.compare_site_name b last_site <= 0 then
               error, init_class
             else (
-              let error, l' =
-                match
-                  Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
-                  .unsafe_get parameters error agent_type init_class
-                with
-                | error, None -> error, [ [ b ] ]
-                | error, Some l -> error, [ b ] :: l
+              let error, bool =
+                Handler.is_counter parameters error kappa_handler agent_type b
               in
-              Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
-                parameters error agent_type l' init_class
+
+              if bool then
+                error, init_class
+              else (
+                (* we could avoid this step, if we know that the site was already present *)
+                let error, l' =
+                  match
+                    Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
+                    .unsafe_get parameters error agent_type init_class
+                  with
+                  | error, None -> error, [ [ b ] ]
+                  | error, Some l -> error, [ b ] :: l
+                in
+                Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
+                  parameters error agent_type l' init_class
+              )
             ))
           b (error, init_class))
-      handler.Cckappa_sig.sites init_class
+      kappa_handler.Cckappa_sig.sites init_class
   in
   (*-----------------------------------------------------------------------*)
   (*init state of covering class*)
@@ -247,11 +311,17 @@ let scan_rule_set_covering_classes parameters error handler rules =
   in
   (*---------------------------------------------------------------------*)
   (*map each agent to a list of covering classes*)
+  let start =
+    match start with
+    | None -> None
+    | Some a -> Some a.Diff.next_rule
+  in
   let error, store_covering_classes =
-    Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold parameters error
+    Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold ?start parameters
+      error
       (fun parameters error _rule_id rule classes ->
         let error, result =
-          scan_rule_covering_classes parameters error handler
+          scan_rule_covering_classes parameters error kappa_handler
             rule.Cckappa_sig.e_rule_c_rule classes
         in
         error, result)
@@ -271,14 +341,14 @@ let length_sorted (l : Ckappa_sig.c_site_name list list) :
 (******************************************************************************)
 (*CLEANING*)
 let store_remanent parameters error covering_class _modified_map remanent
-    nr_guard_parameters =
+    _nr_guard_parameters =
   (*add each variable that occurs in a guard to each covering class*)
-  let guard_p_list =
-    Ckappa_sig.get_list_of_guard_parameters nr_guard_parameters
-  in
+  (*let guard_p_list =
+      Ckappa_sig.get_list_of_guard_parameters nr_guard_parameters
+    in*)
   let covering_class_with_guard_p =
-    List.map (fun x -> Ckappa_sig.Site x) covering_class
-    @ List.map (fun x -> Ckappa_sig.Guard_p x) guard_p_list
+    List.rev_map (fun x -> Ckappa_sig.Site x) (List.rev covering_class)
+    (*@ List.map (fun x -> Ckappa_sig.Guard_p x) guard_p_list*)
   in
   (*-------------------------------------------------------------------------*)
   (* current state of remanent*)
@@ -337,7 +407,8 @@ let store_remanent parameters error covering_class _modified_map remanent
     {
       Covering_classes_type.store_pointer_backward = pointer_backward;
       Covering_classes_type.store_dic;
-    } )
+    },
+    (cv_id, covering_class_with_guard_p) )
 
 (*--------------------------------------------------------------------------*)
 (*CLEAN: In a covering class, it will store the old result of the previous
@@ -350,30 +421,34 @@ let store_remanent parameters error covering_class _modified_map remanent
   (0) inter (0,1) -> 0
 *)
 
-let clean_classes parameters error covering_classes modified_map
+let clean_classes ?patch parameters error covering_classes modified_map
     nr_guard_parameters =
-  let error, init_pointer =
-    Ckappa_sig.Site_type_nearly_Inf_Int_storage_Imperatif.create parameters
-      error 0
-  in
-  let init_store_dic =
-    Covering_classes_type.Dictionary_of_List_sites_or_guard.init ()
-  in
-  (*------------------------------------------------------------------------*)
-  (*init state of dictionary*)
-  let init_remanent =
-    {
-      Covering_classes_type.store_pointer_backward = init_pointer;
-      Covering_classes_type.store_dic = init_store_dic;
-    }
+  let error, init_remanent =
+    match patch with
+    | None ->
+      let error, init_pointer =
+        Ckappa_sig.Site_type_nearly_Inf_Int_storage_Imperatif.create parameters
+          error 0
+      in
+      let init_store_dic =
+        Covering_classes_type.Dictionary_of_List_sites_or_guard.init ()
+      in
+      (*------------------------------------------------------------------------*)
+      (*init state of dictionary*)
+      ( error,
+        {
+          Covering_classes_type.store_pointer_backward = init_pointer;
+          Covering_classes_type.store_dic = init_store_dic;
+        } )
+    | Some a -> error, a
   in
   (*------------------------------------------------------------------------*)
   (*cleaning*)
   let current_covering_classes = length_sorted covering_classes in
   List.fold_left
-    (fun (error, remanent) covering_class ->
+    (fun (error, bool, remanent, contrib) covering_class ->
       match covering_class with
-      | [] -> error, remanent
+      | [] -> error, bool, remanent, contrib
       | t :: tl ->
         let pointer_backward =
           remanent.Covering_classes_type.store_pointer_backward
@@ -394,7 +469,7 @@ let clean_classes parameters error covering_classes modified_map
         in
         let rec aux to_visit potential_supersets =
           match to_visit with
-          | [] -> error, remanent
+          | [] -> error, bool, remanent, contrib
           | t' :: tl' ->
             (* get the set of list(id) containing t' *)
             let error, potential_supersets' =
@@ -420,11 +495,11 @@ let clean_classes parameters error covering_classes modified_map
               Covering_classes_type.CV_map_and_set.Set.is_empty
                 potential_superset
             then (
-              let error, result_covering_dic =
+              let error, result_covering_dic, covering_class =
                 store_remanent parameters error covering_class modified_map
                   remanent nr_guard_parameters
               in
-              error, result_covering_dic
+              error, true, result_covering_dic, covering_class :: contrib
             ) else
               aux tl' potential_superset
         in
@@ -433,34 +508,76 @@ let clean_classes parameters error covering_classes modified_map
         if Covering_classes_type.CV_map_and_set.Set.is_empty potential_supersets
         then (
           (*if it is empty then store it to remanent*)
-          let error, result_covering_dic =
+          let error, result_covering_dic, contrib_elt =
             store_remanent parameters error covering_class modified_map remanent
               nr_guard_parameters
           in
-          error, result_covering_dic
+          error, true, result_covering_dic, contrib_elt :: contrib
         ) else
           aux tl potential_supersets)
-    (error, init_remanent) current_covering_classes
+    (error, false, init_remanent, [])
+    current_covering_classes
 
 (*-------------------------------------------------------------------------*)
 (*compute covering classes in the set of rules*)
 
-let scan_rule_set_remanent parameters error handler rules =
+let scan_rule_set_remanent ?patch ~modified_agents parameters error
+    kappa_handler rules =
   (*create a new initial state to store after cleaning the covering classes*)
-  let error, init_result =
+  let error, init_result, start, next_agent =
+    match patch with
+    | None ->
+      let error, init =
+        Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
+          parameters error 0
+      in
+      error, init, None, Ckappa_sig.dummy_agent_name
+    | Some (init_result, nr) ->
+      ( error,
+        init_result.Covering_classes_type.store_covering_classes_predicate,
+        Some nr,
+        nr.Diff.next_agent )
+  in
+  let error, patch_remanent =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
       parameters error 0
   in
+  let error, start_cv =
+    if Ckappa_sig.int_of_agent_name next_agent = 0 then
+      error, None
+    else (
+      let error, a =
+        Ckappa_sig.Agent_type_nearly_Inf_Int_storage_Imperatif.init parameters
+          error
+          (Ckappa_sig.int_of_agent_name next_agent - 1)
+          (fun parameters error id ->
+            match
+              Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
+              .unsafe_get parameters error id init_result
+            with
+            | error, None -> error, Covering_classes_type.dummy_cv_id
+            | error, Some a ->
+              let error, a =
+                Covering_classes_type.Dictionary_of_List_sites_or_guard
+                .last_entry parameters error a.Covering_classes_type.store_dic
+              in
+              let a = Covering_classes_type.next_cv_id a in
+              error, a)
+      in
+      error, Some a
+    )
+  in
   let error, store_covering_classes =
-    scan_rule_set_covering_classes parameters error handler rules
+    scan_rule_set_covering_classes ?start parameters error kappa_handler rules
   in
   let result_covering_classes =
     store_covering_classes.Covering_classes_type.store_covering_classes
   in
-  let error, remanent_dictionary =
+  let error, (start_cv, modified_agents, remanent_dictionary, patch_remanent) =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
       error
-      (fun parameters error agent_type covering_class init_remanent ->
+      (fun parameters error agent_type covering_class
+           (start_cv, modified_agents, init_remanent, patch_remanent) ->
         (*----------------------------------------------------------------*)
         (*get modified site*)
         let error, modified_map =
@@ -472,13 +589,22 @@ let scan_rule_set_remanent parameters error handler rules =
           | error, None -> error, Ckappa_sig.Site_map_and_set.Map.empty
           | error, Some m -> error, m
         in
+        let error, patch =
+          Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
+          .unsafe_get parameters error agent_type init_remanent
+        in
         (*-----------------------------------------------------------------*)
         (*clean the covering classes, removed duplicate of covering classes*)
-        let error, store_remanent_dic =
-          clean_classes parameters error covering_class modified_map
-            (Handler.get_nr_guard_parameters handler)
+        let error, bool, store_remanent_dic, new_cv_list =
+          clean_classes ?patch parameters error covering_class modified_map
+            (Handler.get_nr_guard_parameters kappa_handler)
         in
-        (*---------------------------------------------------------------*)
+        let error, modified_agents =
+          if bool then
+            see_agent ~modified_agents parameters error agent_type
+          else
+            error, modified_agents
+        in
         (*compute the number of covering classes*)
         let error, get_number_cv =
           Covering_classes_type.Dictionary_of_List_sites_or_guard.last_entry
@@ -491,7 +617,7 @@ let scan_rule_set_remanent parameters error handler rules =
           if Remanent_parameters.get_dump_site_dependencies parameters then (
             let parameters = Remanent_parameters.update_prefix parameters "" in
             let error, agent_string =
-              Handler.string_of_agent parameters error handler agent_type
+              Handler.string_of_agent parameters error kappa_handler agent_type
             in
             let _ =
               Covering_classes_type.Dictionary_of_List_sites_or_guard.iter
@@ -518,7 +644,7 @@ let scan_rule_set_remanent parameters error handler rules =
                       (fun error site_type ->
                         let error, site_string =
                           Handler.string_of_site_or_guard parameters error
-                            handler agent_type site_type
+                            kappa_handler agent_type site_type
                         in
                         let () =
                           match site_type with
@@ -546,22 +672,25 @@ let scan_rule_set_remanent parameters error handler rules =
           Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
             parameters error agent_type store_remanent_dic init_remanent
         in
+        let error, patch_remanent =
+          Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
+            parameters error agent_type new_cv_list patch_remanent
+        in
         (*----------------------------------------------------------------*)
         (*result*)
-        error, store_remanent)
-      result_covering_classes init_result
+        error, (start_cv, modified_agents, store_remanent, patch_remanent))
+      result_covering_classes
+      (start_cv, modified_agents, init_result, patch_remanent)
   in
-  error, remanent_dictionary
+  error, remanent_dictionary, modified_agents, start_cv, patch_remanent
 
 (**************************************************************************)
 (*MAIN*)
 
-let covering_classes parameters error handler cc_compil =
+let covering_classes ?patch parameters error kappa_handler cc_compil =
   let parameters = Remanent_parameters.update_prefix parameters "agent_type:" in
-  let error, result =
-    scan_rule_set_remanent parameters error handler cc_compil.Cckappa_sig.rules
-  in
-  error, result
+  scan_rule_set_remanent ?patch parameters error kappa_handler
+    cc_compil.Cckappa_sig.rules
 
 let init_predicate_covering_classes parameters error =
   let error, init_covering_classes =
@@ -588,21 +717,25 @@ let init_predicate_covering_classes parameters error =
       Covering_classes_type.site_correspondence = init_site_correspondence;
     } )
 
-let site_covering_classes parameters error covering_classes =
+let site_covering_classes ?patch ~patch_remanent parameters
+    error (*covering_classes*) =
+  let store_result =
+    match patch with
+    | None -> Ckappa_sig.AgentSiteOrGuard_map_and_set.Map.empty
+    | Some (a, _) -> a.Covering_classes_type.store_covering_classes_id
+  in
   let error, store_result =
     (*From sites return a list of covering_class_id*)
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
       error
-      (fun _parameters error agent_type_cv remanent store_result ->
+      (fun parameters error agent_type_cv remanent store_result ->
         (*get a list of covering_class_id from remanent*)
-        let cv_dic = remanent.Covering_classes_type.store_dic in
-        (*fold a dictionary*)
         let error, store_result =
-          Covering_classes_type.Dictionary_of_List_sites_or_guard.fold
-            (fun list_of_site_type ((), ()) cv_id (error, store_result) ->
+          List.fold_left
+            (fun (error, store_result) (cv_id, list_of_site_type) ->
               (*get site_cv in value*)
               List.fold_left
-                (fun (_error, store_result) site_type_cv ->
+                (fun (error, store_result) site_type_cv ->
                   let error, store_result =
                     Common_map.add_dependency_pair_sites_cv parameters error
                       (agent_type_cv, site_type_cv)
@@ -610,26 +743,29 @@ let site_covering_classes parameters error covering_classes =
                   in
                   error, store_result)
                 (error, store_result) list_of_site_type)
-            cv_dic (error, store_result)
+            (error, store_result) remanent
         in
-        error, store_result
+        error, store_result)
         (*REMARK: when it is folding inside a list, start with empty result,
-          because the add_link function has already called the old result.*))
-      covering_classes Ckappa_sig.AgentSiteOrGuard_map_and_set.Map.empty
-  in
-  let store_result =
-    Ckappa_sig.AgentSiteOrGuard_map_and_set.Map.map (fun x -> x) store_result
+          because the add_link function has already called the old result.*)
+      patch_remanent store_result
   in
   error, store_result
 
-let list_of_site_type_in_covering_class parameters error covering_classes =
+let list_of_site_type_in_covering_class ?patch ~patch_remanent parameters error
+    _covering_classes =
+  let store_result =
+    match patch with
+    | None -> Covering_classes_type.AgentCV_map_and_set.Map.empty
+    | Some (a, _) ->
+      a.Covering_classes_type.store_list_of_site_type_in_covering_classes
+  in
   let error, store_result =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
       error
-      (fun parameters error agent_type_cv remenent store_result ->
-        let cv_dic = remenent.Covering_classes_type.store_dic in
-        Covering_classes_type.Dictionary_of_List_sites_or_guard.fold
-          (fun list_of_site_type ((), ()) cv_id (error, store_result) ->
+      (fun parameters error agent_type_cv l store_result ->
+        List.fold_left
+          (fun (error, store_result) (cv_id, list_of_site_type) ->
             let error, old =
               Common_map.get_pair_agent_cv parameters error
                 (agent_type_cv, cv_id) store_result
@@ -640,61 +776,93 @@ let list_of_site_type_in_covering_class parameters error covering_classes =
                 parameters error (agent_type_cv, cv_id) new_list store_result
             in
             error, store_result)
-          cv_dic (error, store_result))
-      covering_classes Covering_classes_type.AgentCV_map_and_set.Map.empty
-  in
-  let store_result =
-    Covering_classes_type.AgentCV_map_and_set.Map.map (fun x -> x) store_result
+          (error, store_result) l)
+      patch_remanent store_result
   in
   error, store_result
 
-let collect_remanent_triple parameters error store_remanent =
-  let error, empty_array =
+let collect_remanent_triple ?patch ~patch_remanent parameters error =
+  let error, store_result =
+    match patch with
+    | None ->
+      Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
+        parameters error 0
+    | Some (a, _) -> error, a.Covering_classes_type.store_remanent_triple
+  in
+  let error, patch_store_result =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
       parameters error 0
   in
   Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
     error
-    (fun parameters error agent_type remanent store_result ->
-      let store_dic = remanent.Covering_classes_type.store_dic in
+    (fun parameters error agent_type remanent (store_result, patch_store_result) ->
+      let error, old =
+        match patch with
+        | None -> error, []
+        | Some _ ->
+          (match
+             Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
+             .unsafe_get parameters error agent_type store_result
+           with
+          | error, None -> error, []
+          | error, Some a -> error, a)
+      in
+
       (*-----------------------------------------------------------------*)
-      let error, triple_list =
-        Covering_classes_type.Dictionary_of_List_sites_or_guard.fold
-          (fun list _ cv_id (error, current_list) ->
+      let error, triple_list, patch_triple_list =
+        List.fold_left
+          (fun (error, current_list, patch_triple_list) (cv_id, list) ->
+            (* if ignore_cv ~cv_max cv_id then
+                 error, current_list
+               else ( *)
             let error, set = Common_map.list2set parameters error list in
-            let triple_list = (cv_id, list, set) :: current_list in
-            error, triple_list)
-          store_dic (error, [])
+
+            ( error,
+              (cv_id, list, set) :: current_list,
+              (cv_id, list, set) :: patch_triple_list ))
+          (error, old, []) remanent
       in
       (*--------------------------------------------------------*)
       let error, store_result =
         Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
-          parameters error agent_type (List.rev triple_list) store_result
+          parameters error agent_type triple_list store_result
       in
-      error, store_result)
-    store_remanent empty_array
+      let error, patch_store_result =
+        Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
+          parameters error agent_type patch_triple_list patch_store_result
+      in
+      error, (store_result, patch_store_result))
+    patch_remanent
+    (store_result, patch_store_result)
 
-let scan_predicate_covering_classes parameters error handler_kappa compil =
-  let error, store_covering_classes =
-    covering_classes parameters error handler_kappa compil
+let scan_predicate_covering_classes ?patch ~modified_agents parameters error
+    handler_kappa compil =
+  let error, store_covering_classes, modified_agents, start_cv, patch_remanent =
+    covering_classes ?patch ~modified_agents parameters error handler_kappa
+      compil
   in
   (*-----------------------------------------------------------------------*)
   let error, store_list_of_site_type_in_covering_classes =
-    list_of_site_type_in_covering_class parameters error store_covering_classes
+    list_of_site_type_in_covering_class ?patch ~patch_remanent parameters error
+      store_covering_classes
   in
   (*-----------------------------------------------------------------------*)
   (*static information of covering classes: from sites -> covering_class id
     list*)
   let error, store_covering_classes_id =
-    site_covering_classes parameters error store_covering_classes
+    site_covering_classes ?patch ~patch_remanent parameters error
   in
+
   (*------------------------------------------------------------------------*)
-  let error, store_remanent_triple =
-    collect_remanent_triple parameters error store_covering_classes
+  let error, (store_remanent_triple, patch_store_remanent_triple) =
+    collect_remanent_triple ?patch ~patch_remanent parameters error
   in
   let error, init_array =
-    Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
-      parameters error 0
+    match patch with
+    | None ->
+      Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
+        parameters error 0
+    | Some (a, _) -> error, a.Covering_classes_type.site_correspondence
   in
   let error, site_correspondence =
     Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.fold parameters
@@ -705,6 +873,21 @@ let scan_predicate_covering_classes parameters error handler_kappa compil =
         in
         let size_map1 = 1 + Ckappa_sig.int_of_site_name last_site in
         let size_map2 = 1 + List.length list in
+        let array =
+          match patch with
+          | None ->
+            Covering_classes_type.Cv_id_nearly_Inf_Int_storage_Imperatif.create
+              parameters error 0
+          | Some _ ->
+            (match
+               Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif
+               .unsafe_get parameters error ag map
+             with
+            | error, None ->
+              Covering_classes_type.Cv_id_nearly_Inf_Int_storage_Imperatif
+              .create parameters error 0
+            | error, Some a -> error, a)
+        in
         let error, array =
           List.fold_left
             (fun (error, array) (cv_id, list, _) ->
@@ -741,13 +924,11 @@ let scan_predicate_covering_classes parameters error handler_kappa compil =
               in
               Covering_classes_type.Cv_id_nearly_Inf_Int_storage_Imperatif.set
                 parameters error cv_id (map1, map2) array)
-            (Covering_classes_type.Cv_id_nearly_Inf_Int_storage_Imperatif.create
-               parameters error 0)
-            list
+            array list
         in
         Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.set
           parameters error ag array map)
-      store_remanent_triple init_array
+      patch_store_remanent_triple init_array
   in
   ( error,
     {
@@ -757,4 +938,7 @@ let scan_predicate_covering_classes parameters error handler_kappa compil =
       Covering_classes_type.store_covering_classes_id;
       Covering_classes_type.store_remanent_triple;
       Covering_classes_type.site_correspondence;
-    } )
+    },
+    modified_agents,
+    start_cv,
+    patch_store_remanent_triple )

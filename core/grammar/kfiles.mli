@@ -26,6 +26,7 @@ val file_move :
 (** Fails if [position] is not available *)
 
 val file_patch : id:string -> string -> catalog -> (unit, string) Result.result
+val file_set_working_set : id:string option -> catalog -> (unit, string) result
 val file_delete : id:string -> catalog -> (unit, string) Result.result
 
 val file_get : id:string -> catalog -> (string * int, string) Result.result
@@ -36,6 +37,9 @@ val catalog : catalog -> catalog_item list
 val parse :
   (unit -> unit Lwt.t) ->
   catalog ->
-  (Ast.parsing_compil, Result_util.message list) Result_util.t Lwt.t
+  force:bool ->
+  (Ast.parsing_compil * string option, Result_util.message list) Result_util.t
+  Lwt.t
 
 val overwrite : string -> Ast.parsing_compil -> catalog -> unit
+val update_ast : Ast.parsing_compil -> catalog -> unit

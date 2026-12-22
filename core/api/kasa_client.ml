@@ -89,6 +89,19 @@ class new_client ~is_running ~post (mailbox : mailbox) :
       self#init_static_analyser_raw
         (Yojson.Basic.to_string (Ast.compil_to_json compil))
 
+    method patch_static_analyser file_name compil =
+      let request =
+        `List
+          [
+            `String "PATCH";
+            JsonUtil.of_string file_name;
+            Ast.compil_to_json compil;
+          ]
+      in
+      self#message request
+      >>= Api_common.result_bind_with_lwt ~ok:(fun ast ->
+              Result_util.ok (Ast.compil_of_json ast) |> Lwt.return)
+
     method get_contact_map accuracy =
       let request =
         `List
@@ -206,13 +219,20 @@ class new_client ~is_running ~post (mailbox : mailbox) :
       let request = `List [ `String "DEAD_AGENTS" ] in
       self#message request
       >>= Api_common.result_bind_with_lwt ~ok:(fun x ->
-              Public_data.json_to_dead_agents x |> Result_util.ok |> Lwt.return)
+              (Public_data.json_to_dead_agents
+                 (fun a -> JsonUtil.to_int a)
+                 (fun a -> JsonUtil.to_int a))
+                x
+              |> Result_util.ok |> Lwt.return)
 
     method get_conditionally_dead_agents =
       let request = `List [ `String "CONDITIONALLY_DEAD_AGENTS" ] in
       self#message request
       >>= Api_common.result_bind_with_lwt ~ok:(fun x ->
-              Public_data.conditionally_dead_agents_of_json x
+              (Public_data.conditionally_dead_agents_of_json
+                 (fun a -> JsonUtil.to_int a)
+                 (fun a -> JsonUtil.to_int a))
+                x
               |> Result_util.ok |> Lwt.return)
 
     method get_non_weakly_reversible_transitions =
@@ -247,4 +267,24 @@ class new_client ~is_running ~post (mailbox : mailbox) :
       self#message request
       >>= Api_common.result_bind_with_lwt ~ok:(fun x ->
               Public_data.scc_of_json x |> Result_util.ok |> Lwt.return)
+
+    method get_working_set_elements =
+      let request = `List [ `String "WORKING_SET_ELEMENTS" ] in
+      self#message request
+      >>= Api_common.result_bind_with_lwt ~ok:(fun x ->
+              Public_data.working_set_elements_of_json x
+              |> Result_util.ok |> Lwt.return)
+
+    method enable_or_disable_rule rule_id enable =
+      let request =
+        `List
+          [
+            `String "RULE_ENABLE_OR_DISABLE";
+            JsonUtil.of_int rule_id;
+            JsonUtil.of_bool enable;
+          ]
+      in
+      self#message request
+      >>= Api_common.result_bind_with_lwt ~ok:(fun _ ->
+              Result_util.ok () |> Lwt.return)
   end

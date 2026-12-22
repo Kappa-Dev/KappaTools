@@ -18,12 +18,15 @@ module type Composite_domain = sig
   type dynamic_information
 
   val initialize :
+    ?patch:static_information * dynamic_information * Diff.new_indexs ->
     Analyzer_headers.global_static_information ->
     Analyzer_headers.global_dynamic_information ->
     Exception.exceptions_caught_and_uncaught ->
     Exception.exceptions_caught_and_uncaught
     * static_information
     * dynamic_information
+    * (bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
+      * bool)
 
   type 'a zeroary =
     static_information ->
@@ -56,7 +59,13 @@ module type Composite_domain = sig
     Exception.exceptions_caught_and_uncaught * dynamic_information * 'd
 
   val next_rule : Ckappa_sig.c_rule_id option zeroary
-  val add_initial_state : (Analyzer_headers.initial_state, unit) unary
+
+  val add_initial_state :
+    new_init:bool ->
+    ?patch:Diff.new_indexs ->
+    ?modified_agents:
+      bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t * bool ->
+    (Analyzer_headers.initial_state, unit) unary
 
   val is_enabled :
     (Ckappa_sig.c_rule_id, Communication.precondition option) unary
@@ -86,6 +95,39 @@ module type Composite_domain = sig
     Analyzer_headers.global_dynamic_information ->
     dynamic_information ->
     dynamic_information
+
+  val get_global_static_information :
+    static_information -> Analyzer_headers.global_static_information
+
+  val get_parameters : static_information -> Remanent_parameters_sig.parameters
+  val enable_or_disable_rule : (Cckappa_sig.compil, static_information) unary
+  val get_working_set_mvbdu : static_information -> Ckappa_sig.Views_bdu.mvbdu
+
+  val set_working_set_mvbdu :
+    Ckappa_sig.Views_bdu.mvbdu -> static_information -> static_information
+
+  val get_guard_mvbdus :
+    static_information ->
+    Ckappa_sig.Views_bdu.mvbdu Ckappa_sig.Rule_setmap.Map.t
+
+  val set_guard_mvbdus :
+    Ckappa_sig.Views_bdu.mvbdu Ckappa_sig.Rule_setmap.Map.t ->
+    static_information ->
+    static_information
+
+  val map_mvbdu :
+    (Remanent_parameters_sig.parameters ->
+    Exception.exceptions_caught_and_uncaught ->
+    Ckappa_sig.Views_bdu.handler ->
+    Ckappa_sig.Views_bdu.mvbdu ->
+    Exception.exceptions_caught_and_uncaught
+    * Ckappa_sig.Views_bdu.handler
+    * Ckappa_sig.Views_bdu.mvbdu) ->
+    Exception.exceptions_caught_and_uncaught ->
+    static_information ->
+    dynamic_information ->
+    Exception.exceptions_caught_and_uncaught
+    * (static_information * dynamic_information)
 end
 
 (****************************************************************************)
@@ -111,6 +153,7 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
   let set_bonds bonds dynamic = { dynamic with bonds }
   let get_global_static_information = fst
   let get_domain_static_information = snd
+  let set_global_static_information a (_, b) = a, b
   let lift f x = f (get_global_static_information x)
   let get_parameter static = lift Analyzer_headers.get_parameter static
   let get_compil static = lift Analyzer_headers.get_cc_code static
@@ -201,12 +244,12 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
   let push_modified_site static dynamic error agent site =
     let wake_up = get_wake_up_relation static in
     let parameter = get_parameter static in
-    let error, rules_list =
+    let error, rules_set =
       Common_static.wake_up parameter error agent site wake_up
     in
-    List.fold_left
-      (fun (error, dynamic) r_id -> push_rule static dynamic error r_id)
-      (error, dynamic) rules_list
+    Ckappa_sig.Rule_map_and_set.Set.fold
+      (fun r_id (error, dynamic) -> push_rule static dynamic error r_id)
+      rules_set (error, dynamic)
 
   (**[next_rule static dynamic] returns a rule_id inside a working list
      if it is not empty*)
@@ -275,6 +318,20 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
   (**[lift_unary f static dynamic] is a function lifted of unary type,
      returns information of dynamic information and its output*)
 
+  let scan_rule_patch ?start static dynamic error =
+    let parameters = get_parameter static in
+    let compil = get_compil static in
+    let rules = compil.Cckappa_sig.rules in
+    let error, dynamic =
+      Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold ?start parameters
+        error
+        (fun _parameters error rule_id _rule dynamic ->
+          let error, dynamic = push_rule static dynamic error rule_id in
+          error, dynamic)
+        rules dynamic
+    in
+    error, dynamic
+
   let lift_zeroary f static dynamic error =
     let error, domain_dynamic, output =
       f (get_domain_static_information static) dynamic.domain error
@@ -293,8 +350,11 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
      type unary where the output of static information [a] is an initial state
      of analyzer header, and the dynamic output [a list of event] is unit. *)
 
-  let pre_add_initial_state static dynamic error a =
-    lift_unary Domain.add_initial_state static dynamic error a
+  let pre_add_initial_state ~new_init ?patch ?modified_agents static dynamic
+      error a =
+    lift_unary
+      (Domain.add_initial_state ~new_init ?patch ?modified_agents)
+      static dynamic error a
 
   let lift_binary f static dynamic error a b =
     let error, domain_dynamic, output =
@@ -409,6 +469,11 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
           (fun (error, dynamic) r_id -> push_rule static dynamic error r_id)
           (error, dynamic) l
       in
+      let f_set l error dynamic =
+        Ckappa_sig.Rule_map_and_set.Set.fold
+          (fun r_id (error, dynamic) -> push_rule static dynamic error r_id)
+          l (error, dynamic)
+      in
       let error, dynamic = f check_rules error dynamic in
       let wake_up = Analyzer_headers.get_wake_up_relation (fst static) in
       let error, dynamic =
@@ -417,7 +482,7 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
             let error, list_r_id =
               Common_static.wake_up parameter error agent site wake_up
             in
-            f list_r_id error dynamic)
+            f_set list_r_id error dynamic)
           modified_sites_blackboard dynamic
       in
       let error, dynamic =
@@ -425,6 +490,12 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
           (fun (error, dynamic) event ->
             match event with
             | Communication.Check_rule rule_id ->
+              let () =
+                Loggers.fprintf
+                  (Remanent_parameters.get_logger parameter)
+                  "PUSH RULE %i"
+                  (Ckappa_sig.int_of_rule_id rule_id)
+              in
               push_rule static dynamic error rule_id
             | Communication.Modified_sites (agent, site) ->
               push_modified_site static dynamic error agent site
@@ -435,24 +506,63 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
       apply_event_list static dynamic error event_list'
     )
 
-  let initialize static dynamic error =
-    let error, domain_static, domain_dynamic, event_list =
-      Domain.initialize static dynamic error
+  let initialize ?patch static dynamic error =
+    let patch_domain, start =
+      match patch with
+      | None -> None, None
+      | Some (a, b, c) -> Some (snd a, b.domain.local, c), Some c.Diff.next_rule
     in
+
+    let parameters = Analyzer_headers.get_parameter static in
+    let kappa_handler = Analyzer_headers.get_kappa_handler static in
+    let nagents = Handler.nagents parameters error kappa_handler in
+    let error, modified_agents =
+      if Ckappa_sig.int_of_agent_name nagents = 0 then
+        Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.create
+          parameters error 0
+      else
+        Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.init
+          parameters error
+          (Ckappa_sig.int_of_agent_name nagents - 1)
+          (fun _ error _ -> error, false)
+    in
+    let modified_agents = modified_agents, false in
+    let error, domain_static, domain_dynamic, modified_agents, event_list =
+      Domain.initialize ?patch:patch_domain ~modified_agents static dynamic
+        error
+    in
+    let global = Domain.get_global_dynamic_information domain_dynamic in
+    let log_info = Analyzer_headers.get_log_info global in
+    let error, log_info =
+      StoryProfiling.StoryStats.add_event parameters error
+        StoryProfiling.Wake_up_computation None log_info
+    in
+    let domain_dynamic =
+      Domain.set_global_dynamic_information
+        (Analyzer_headers.set_log_info log_info global)
+        domain_dynamic
+    in
+
     let parameters = get_parameter (static, domain_static) in
-    let error, wake_up_tmp =
-      Common_static.empty_site_to_rules parameters error
-    in
-    let error, wake_up_tmp =
-      Domain.complete_wake_up_relation domain_static error wake_up_tmp
-    in
+    let wake_up = Analyzer_headers.get_wake_up_relation static in
     let error, wake_up =
-      Common_static.consolidate_site_rule_dependencies parameters error
-        wake_up_tmp
+      Domain.complete_wake_up_relation domain_static error wake_up
     in
     let static =
       Analyzer_headers.add_wake_up_relation static wake_up, domain_static
     in
+    let global = Domain.get_global_dynamic_information domain_dynamic in
+    let log_info = Analyzer_headers.get_log_info global in
+    let error, log_info =
+      StoryProfiling.StoryStats.close_event parameters error
+        StoryProfiling.Wake_up_computation None log_info
+    in
+    let domain_dynamic =
+      Domain.set_global_dynamic_information
+        (Analyzer_headers.set_log_info log_info global)
+        domain_dynamic
+    in
+
     let working_list = empty_working_list in
     let error, sites_blackboard =
       Communication.init_sites_working_list parameters error
@@ -466,15 +576,23 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
       }
     in
     let error, dynamic = scan_rule_creation static dynamic error in
+    let error, dynamic =
+      match patch with
+      | None -> error, dynamic
+      | Some _ -> scan_rule_patch ?start static dynamic error
+    in
     let error, dynamic, () = apply_event_list static dynamic error event_list in
-    error, static, dynamic
+    error, static, dynamic, modified_agents
 
   (** add initial state then apply a list of event starts from this new
       list*)
 
-  let add_initial_state static dynamic error initial_state =
+  let add_initial_state ~new_init ?patch ?modified_agents static dynamic error
+      initial_state =
+    let _ = modified_agents in
     let error, dynamic, event_list =
-      pre_add_initial_state static dynamic error initial_state
+      pre_add_initial_state ~new_init ?patch ?modified_agents static dynamic
+        error initial_state
     in
     apply_event_list static dynamic error event_list
 
@@ -498,7 +616,7 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
 
   let check_side_effect static dynamic error precondition event_list r_id rule
       source target =
-    let agent_id, _, site, state = source in
+    let agent_id, _, site, (state : Ckappa_sig.c_state) = source in
     let error, dynamic, precondition, state_list =
       Communication.get_state_of_site_in_precondition
         get_global_static_information get_global_dynamic_information
@@ -506,7 +624,7 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
         agent_id (*A*)
         site precondition
     in
-    if List.mem state state_list then
+    if List.exists (fun (a, _) -> a = state) state_list then
       apply_one_side_effect static dynamic error r_id (Some source, target)
         precondition event_list
     else
@@ -516,6 +634,18 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
     let parameters =
       Analyzer_headers.get_parameter (get_global_static_information static)
     in
+    let bdu_handler =
+      Analyzer_headers.get_mvbdu_handler
+        (get_global_dynamic_information dynamic)
+    in
+    let error, bdu_handler, bdu_true =
+      Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
+    in
+    let global =
+      Analyzer_headers.set_mvbdu_handler bdu_handler
+        (get_global_dynamic_information dynamic)
+    in
+    let dynamic = set_global_dynamic_information global dynamic in
     let error, side_effects =
       Ckappa_sig.Rule_map_and_set.Map.find_default_without_logs parameters error
         [] r_id
@@ -537,12 +667,17 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
             check_side_effect static dynamic error precondition event_list r_id
               rule source target)
           (error, dynamic, (precondition, event_list))
-          side_effects
+          (List.rev_map
+             (fun (a, (b, c, d)) -> a, (b, c, (d, bdu_true)))
+             (List.rev side_effects))
       | Some side_effects ->
         let error, dynamic, (precondition, event_list) =
           Ckappa_sig.AgentSiteState_map_and_set.Set.fold
             (fun target (error, dynamic, (precondition, event_list)) ->
-              apply_one_side_effect static dynamic error r_id (None, target)
+              apply_one_side_effect static dynamic error r_id
+                ( None,
+                  let a, b, c = target in
+                  a, b, (c, bdu_true) )
                 precondition event_list)
             side_effects.Ckappa_sig.seen
             (error, dynamic, (precondition, event_list))
@@ -550,8 +685,10 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
         let error, dynamic, (precondition, event_list) =
           Ckappa_sig.AgentsSiteState_map_and_set.Map.fold
             (fun source target (error, dynamic, (precondition, event_list)) ->
+              let a, b, c = target in
               apply_one_side_effect static dynamic error r_id
-                (Some source, target) precondition event_list)
+                (Some source, (a, b, (c, bdu_true)))
+                precondition event_list)
             side_effects.Ckappa_sig.not_seen_yet
             (error, dynamic, (precondition, event_list))
         in
@@ -586,4 +723,41 @@ module Make (Domain : Analyzer_domain_sig.Domain) = struct
   let maybe_reachable (static : static_information) dynamic error flag mixture =
     lift_ternary Domain.maybe_reachable static dynamic error flag mixture
       Communication.dummy_precondition
+
+  let enable_or_disable_rule
+      ((static_global, static_domain) : static_information) dynamic error
+      cc_compil =
+    let error, dynamic, static_domain =
+      lift_unary Domain.enable_or_disable_rule
+        (static_global, static_domain)
+        dynamic error cc_compil
+    in
+    error, dynamic, (static_global, static_domain)
+
+  let get_parameters (_, static_domain) = Domain.get_parameter static_domain
+
+  let map_mvbdu f errors static dynamic =
+    let errors, (dstatic, domain) =
+      Domain.map_mvbdu f errors
+        (get_domain_static_information static)
+        dynamic.domain
+    in
+    errors, ((fst static, dstatic), { dynamic with domain })
+
+  let get_working_set_mvbdu static =
+    Analyzer_headers.get_working_set_mvbdu
+      (get_global_static_information static)
+
+  let get_guard_mvbdus static =
+    Analyzer_headers.get_guard_mvbdus (get_global_static_information static)
+
+  let set_working_set_mvbdu bdu static =
+    let global = get_global_static_information static in
+    let global = Analyzer_headers.set_working_set_mvbdu bdu global in
+    set_global_static_information global static
+
+  let set_guard_mvbdus bdu static =
+    let global = get_global_static_information static in
+    let global = Analyzer_headers.set_guard_mvbdus bdu global in
+    set_global_static_information global static
 end

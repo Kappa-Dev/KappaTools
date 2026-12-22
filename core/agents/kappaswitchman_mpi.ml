@@ -36,9 +36,11 @@ type _ handle =
         * (Public_data.rule, Public_data.var) Public_data.influence_node list)
         handle
   | Rules_kasa : Public_data.rule list handle
-  | Agents_kasa : Public_data.dead_agents handle
+  | Ws_elements_kasa : Public_data.working_set_elements handle
+  | Agents_kasa : (int, int) Public_data.dead_agents handle
   | Rules_kasa_with_conditions : Public_data.rule_deadness_conditions handle
-  | Agents_kasa_with_conditions : Public_data.agent_deadness_conditions handle
+  | Agents_kasa_with_conditions
+      : (int, int) Public_data.agent_deadness_conditions handle
   | Transitions_kasa : (Public_data.rule * (string * string) list) list handle
   | Constraints_kasa
       : (string * Public_data.agent list Public_data.lemma list) list handle
@@ -137,6 +139,14 @@ let on_message exec_command message_delimiter =
                        in
                        manager#file_update id content >>= fun out ->
                        Lwt.return (B (Nothing, msg_id, out))
+                     | "FileUpdateWS" ->
+                       let id =
+                         JsonUtil.read_next_item
+                           (JsonUtil.read_option Yojson.Basic.read_string)
+                           st b
+                       in
+                       manager#file_update_ws id >>= fun out ->
+                       Lwt.return (B (Nothing, msg_id, out))
                      | "FileDelete" ->
                        let id =
                          JsonUtil.read_next_item Yojson.Basic.read_string st b
@@ -152,6 +162,12 @@ let on_message exec_command message_delimiter =
                        in
                        manager#project_overwrite id content >>= fun out ->
                        Lwt.return (B (Nothing, msg_id, out))
+                     | "ProjectOverwriteAst" ->
+                       let ast =
+                         JsonUtil.read_next_item Ast.read_parsing_compil st b
+                       in
+                       manager#project_overwrite_ast ast >>= fun out ->
+                       Lwt.return (B (Nothing, msg_id, out))
                      (* KaSa *)
                      | "INIT" ->
                        let compil =
@@ -159,6 +175,15 @@ let on_message exec_command message_delimiter =
                        in
                        manager#init_static_analyser compil >>= fun out ->
                        Lwt.return (B (Nothing, msg_id, out))
+                     | "PATCH" ->
+                       let file_name =
+                         JsonUtil.read_next_item Yojson.Basic.read_string st b
+                       in
+                       let compil =
+                         JsonUtil.read_next_item Ast.read_parsing_compil st b
+                       in
+                       manager#patch_static_analyser file_name compil
+                       >>= fun out -> Lwt.return (B (Ast, msg_id, out))
                      | "CONTACT_MAP" ->
                        let acc =
                          JsonUtil.read_next_item Yojson.Basic.read_json st b
@@ -287,6 +312,18 @@ let on_message exec_command message_delimiter =
                        manager#get_potential_polymers accuracy_cm accuracy_scc
                        >>= fun out ->
                        Lwt.return (B (Polymers_kasa, msg_id, out))
+                     | "WORKING_SET_ELEMENTS" ->
+                       manager#get_working_set_elements >>= fun out ->
+                       Lwt.return (B (Ws_elements_kasa, msg_id, out))
+                     | "RULE_ENABLE_OR_DISABLE" ->
+                       let rule_id =
+                         JsonUtil.read_next_item Yojson.Basic.read_int st b
+                       in
+                       let enable =
+                         JsonUtil.read_next_item Yojson.Basic.read_bool st b
+                       in
+                       manager#enable_or_disable_rule rule_id enable
+                       >>= fun out -> Lwt.return (B (Nothing, msg_id, out))
                      (* KaSim *)
                      | "ProjectParse" ->
                        let patternSharing =
@@ -300,7 +337,10 @@ let on_message exec_command message_delimiter =
                                  Yojson.Basic.read_string Nbr.read_t))
                            st b
                        in
-                       manager#project_parse ~patternSharing overwrites
+                       let force =
+                         JsonUtil.read_next_item Yojson.Basic.read_bool st b
+                       in
+                       manager#project_parse ~patternSharing overwrites force
                        >>= fun out -> Lwt.return (B (Nothing, msg_id, out))
                      | "SimulationContinue" ->
                        let simulation_parameter =
@@ -450,10 +490,19 @@ let on_message exec_command message_delimiter =
               (fun b n ->
                 Yojson.Basic.write_json b (Public_data.dead_rules_to_json n))
               msg_id x
+          | B (Ws_elements_kasa, msg_id, x) ->
+            reply post
+              (fun b n ->
+                Yojson.Basic.write_json b
+                  (Public_data.working_set_elements_to_json n))
+              msg_id x
           | B (Agents_kasa, msg_id, x) ->
             reply post
               (fun b n ->
-                Yojson.Basic.write_json b (Public_data.json_of_dead_agents n))
+                Yojson.Basic.write_json b
+                  ((Public_data.json_of_dead_agents JsonUtil.of_int
+                      JsonUtil.of_int)
+                     n))
               msg_id x
           | B (Rules_kasa_with_conditions, msg_id, x) ->
             reply post
@@ -465,7 +514,9 @@ let on_message exec_command message_delimiter =
             reply post
               (fun b n ->
                 Yojson.Basic.write_json b
-                  (Public_data.conditionally_dead_agents_to_json n))
+                  ((Public_data.conditionally_dead_agents_to_json
+                      JsonUtil.of_int JsonUtil.of_int)
+                     n))
               msg_id x
           | B (Transitions_kasa, msg_id, x) ->
             reply post

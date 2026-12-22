@@ -30,6 +30,9 @@ Reachability analysis...
 		the precondition is satisfied
 
 		rule ., . -> A(x{u}[1]), B(x{u}[1]) (File "initial_state.ka", line 3, characters 0-32:) is applied for the first time
+		Update information about potential double bindings
+
+
 
 	Applying rule ., B(x{p}[.]) -> B(x{p}[.]), B(x{p}[.]) (File "initial_state.ka", line 5, characters 0-42:):
 		the precondition is not satisfied yet
@@ -43,6 +46,9 @@ Reachability analysis...
 		rule A(x[_]) -> . (File "initial_state.ka", line 4, characters 0-16:) is applied for the first time
 
 		Updating the views for A(x{},x[])
+		Update information about potential double bindings
+
+
 	Dealing with side effects
 
 		B(x[.],x{u})
@@ -54,11 +60,17 @@ Reachability analysis...
 
 	Applying rule ., . -> A(x{u}[1]), B(x{u}[1]) (File "initial_state.ka", line 3, characters 0-32:):
 		the precondition is satisfied
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x[_]) -> . (File "initial_state.ka", line 4, characters 0-16:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},x[])
+		Update information about potential double bindings
+
+
 
 	Applying rule ., B(x{p}[.]) -> B(x{p}[.]), B(x{p}[.]) (File "initial_state.ka", line 5, characters 0-42:):
 		the precondition is not satisfied yet
@@ -79,6 +91,9 @@ Reachability analysis...
 		B(x{p}[1]),A(x{u}[1])
 		A(x{u}[1]),B(x{p}[1])
 
+		Update information about potential double bindings
+
+
 			(rule ., . -> A(x{u}[1]), B(x{u}[1]) (File "initial_state.ka", line 3, characters 0-32:)) should be investigated
 			(rule A(x[_]) -> . (File "initial_state.ka", line 4, characters 0-16:)) should be investigated
 			(rule ., B(x{p}[.]) -> B(x{p}[.]), B(x{p}[.]) (File "initial_state.ka", line 5, characters 0-42:)) should be investigated
@@ -86,11 +101,17 @@ Reachability analysis...
 
 	Applying rule ., . -> A(x{u}[1]), B(x{u}[1]) (File "initial_state.ka", line 3, characters 0-32:):
 		the precondition is satisfied
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x[_]) -> . (File "initial_state.ka", line 4, characters 0-16:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},x[])
+		Update information about potential double bindings
+
+
 	Dealing with side effects
 
 		B(x[.],x{p})
@@ -104,6 +125,9 @@ Reachability analysis...
 		rule ., B(x{p}[.]) -> B(x{p}[.]), B(x{p}[.]) (File "initial_state.ka", line 5, characters 0-42:) is applied for the first time
 
 		Updating the views for B(x[],x{})
+		Update information about potential double bindings
+
+
 
 	Applying rule B(x{u}[.]), B(x{u}[_]) -> B(x{u}[.]), B(x{p}[_]) (File "initial_state.ka", line 6, characters 0-50:):
 		the precondition is satisfied
@@ -111,14 +135,23 @@ Reachability analysis...
 		Updating the views for B(x[],x{})
 
 		Updating the views for B(x[],x{})
+		Update information about potential double bindings
+
+
 
 	Applying rule ., . -> A(x{u}[1]), B(x{u}[1]) (File "initial_state.ka", line 3, characters 0-32:):
 		the precondition is satisfied
+		Update information about potential double bindings
+
+
 
 	Applying rule A(x[_]) -> . (File "initial_state.ka", line 4, characters 0-16:):
 		the precondition is satisfied
 
 		Updating the views for A(x{},x[])
+		Update information about potential double bindings
+
+
 ------------------------------------------------------------
 every rule may be applied
 ------------------------------------------------------------

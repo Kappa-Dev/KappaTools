@@ -36,6 +36,7 @@ module Domain = struct
      - And a map (A,x,y,B,z,t) -> (Ag_id,Ag_id) list RuleIdMap to explain
      which rules can contain parallel bonds in their lhs *)
   (*************************************************************************)
+  let domain_name = "parallel"
 
   type static_information = {
     global_static_information: Analyzer_headers.global_static_information;
@@ -48,12 +49,13 @@ module Domain = struct
         - if the "first variable" must be true in order to satisfy the mvbdu: it means that when the sites x and y are bound with sites of the types a and b, then they are always bound to the same agent.
         - if the "first variable" must be false in order to satisfy the mvbdu: it means that when when the sites x and y are bound with sites of the types a and b, then they are never bound to the same agent.
         - if the first variable may be both true or false: both cases may happen.*)
+  type store_value =
+    Ckappa_sig.Views_bdu.mvbdu
+    Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.t
 
   type local_dynamic_information = {
-    dummy: unit;
-    store_value:
-      Ckappa_sig.Views_bdu.mvbdu
-      Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.t;
+    store_value: store_value;
+    store_value_current_working_set: store_value option;
   }
 
   type dynamic_information = {
@@ -76,9 +78,6 @@ module Domain = struct
 
   let get_action_binding static =
     lift Analyzer_headers.get_action_binding static
-
-  let get_restriction_mvbdu static =
-    static.local_static_information.restriction_mvbdu
 
   let get_guard_mvbdus static = lift Analyzer_headers.get_guard_mvbdus static
   let get_local_static_information static = static.local_static_information
@@ -214,11 +213,11 @@ module Domain = struct
   let get_mvbdu_handler dynamic =
     Analyzer_headers.get_mvbdu_handler (get_global_dynamic_information dynamic)
 
-  let set_mvbdu_handler handler dynamic =
+  let set_mvbdu_handler bdu_handler dynamic =
     {
       dynamic with
       global =
-        Analyzer_headers.set_mvbdu_handler handler
+        Analyzer_headers.set_mvbdu_handler bdu_handler
           (get_global_dynamic_information dynamic);
     }
 
@@ -241,19 +240,34 @@ module Domain = struct
     error, set_mvbdu_handler bdu_handler dynamic, precondition
 
   let get_bdu_guard parameters dynamic error guard_mvbdus rule_id =
-    let handler = get_mvbdu_handler dynamic in
-    let error, handler, bdu_guard =
-      Bdu_static_views.get_bdu_guard guard_mvbdus rule_id parameters handler
+    let bdu_handler = get_mvbdu_handler dynamic in
+    let error, bdu_handler, bdu_guard =
+      Bdu_static_views.get_bdu_guard guard_mvbdus rule_id parameters bdu_handler
         error
     in
-    let dynamic = set_mvbdu_handler handler dynamic in
+    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, bdu_guard
 
   let get_value dynamic = (get_local_dynamic_information dynamic).store_value
 
+  let get_value_without_working_set_vars parameters error static dynamic =
+    match dynamic.local.store_value_current_working_set with
+    | Some result -> error, dynamic, result
+    | None ->
+      let bdu_handler = get_mvbdu_handler dynamic in
+      let module AbstractWS =
+        Analyzer_headers.AbstractWSMap
+          (Parallel_bonds_type.PairAgentSitesStates_map_and_set) in
+      let error, bdu_handler, result =
+        AbstractWS.abstract_away_working_set_vars parameters error bdu_handler
+          static.global_static_information dynamic.local.store_value
+      in
+      let dynamic = set_mvbdu_handler bdu_handler dynamic in
+      error, dynamic, result
+
   let set_value value dynamic =
     set_local_dynamic_information
-      { (get_local_dynamic_information dynamic) with store_value = value }
+      { store_value = value; store_value_current_working_set = None }
       dynamic
 
   (*--------------------------------------------------------------*)
@@ -395,15 +409,17 @@ module Domain = struct
     in
     error, (tuples_of_interest, map)
 
-  let scan_rules static dynamic error =
+  let scan_rules ?start static dynamic error =
     let parameters = get_parameter static in
     let compil = get_compil static in
     let error, static =
-      Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold parameters error
+      Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold ?start parameters
+        error
         (fun _ error rule_id rule static ->
           scan_rule static dynamic error rule_id rule.Cckappa_sig.e_rule_c_rule)
         compil.Cckappa_sig.rules static
     in
+    (* TO DO, THIS CAN BE DONE INCREMENTALLY *)
     (*------------------------------------------------------*)
     (*A(x!1, y), B(x!1, y): first site is an action binding*)
     (*------------------------------------------------------*)
@@ -466,59 +482,48 @@ module Domain = struct
 
   (***************************************************************)
 
-  let init_restriction_bdu static dynamic error =
-    let parameters = Analyzer_headers.get_parameter static in
-    let bdu_handler = Analyzer_headers.get_mvbdu_handler dynamic in
-    let restriction_bdu = Analyzer_headers.get_restriction_mvbdu static in
-    let first_variable = Parallel_bonds_type.first_variable in
-    let pair_list =
-      [
-        ( first_variable,
-          ( Some Ckappa_sig.dummy_state_index_false,
-            Some Ckappa_sig.dummy_state_index_true ) );
-      ]
-    in
-    let error, bdu_handler, additional_restriction_bdu =
-      Ckappa_sig.Views_bdu.mvbdu_of_range_list parameters bdu_handler error
-        pair_list
-    in
-    let error, bdu_handler, result_restriction_bdu =
-      Ckappa_sig.mvbdu_and_for_guards parameters bdu_handler error
-        restriction_bdu additional_restriction_bdu
-    in
-    let dynamic = Analyzer_headers.set_mvbdu_handler bdu_handler dynamic in
-    error, dynamic, result_restriction_bdu
-
-  let initialize static dynamic error =
-    let error, dynamic, restriction_bdu =
-      init_restriction_bdu static dynamic error
-    in
-    let init_global_static_information =
-      {
-        global_static_information = static;
-        local_static_information =
-          Parallel_bonds_static.init_local_static restriction_bdu;
-      }
-    in
-    let init_local_dynamic_information =
-      {
-        dummy = ();
-        store_value =
-          Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty;
-      }
-    in
-    let init_global_dynamic_information =
-      { global = dynamic; local = init_local_dynamic_information }
+  let initialize ?patch ~modified_agents static dynamic error =
+    let ( error,
+          init_global_static_information,
+          init_global_dynamic_information,
+          start ) =
+      match patch with
+      | Some (static', local, new_elts) ->
+        ( error,
+          { static' with global_static_information = static },
+          { local; global = dynamic },
+          Some new_elts.Diff.next_rule )
+      | None ->
+        let init_global_static_information =
+          {
+            global_static_information = static;
+            local_static_information = Parallel_bonds_static.init_local_static;
+          }
+        in
+        let init_local_dynamic_information =
+          {
+            store_value =
+              Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty;
+            store_value_current_working_set = None;
+          }
+        in
+        let init_global_dynamic_information =
+          { global = dynamic; local = init_local_dynamic_information }
+        in
+        ( error,
+          init_global_static_information,
+          init_global_dynamic_information,
+          None )
     in
     let error, static, dynamic =
-      scan_rules init_global_static_information init_global_dynamic_information
-        error
+      scan_rules ?start init_global_static_information
+        init_global_dynamic_information error
     in
-    error, static, dynamic, []
+    error, static, dynamic, modified_agents, []
 
-  let add_rules_tuples_into_wake_up_relation parameters error rule_tuples
+  let add_rules_tuples_into_wake_up_relation ?start parameters error rule_tuples
       wake_up =
-    Ckappa_sig.Rule_map_and_set.Map.fold
+    Ckappa_sig.Rule_map_and_set.Map.fold ?start
       (fun rule_id map (error, wake_up) ->
         Parallel_bonds_type.PairAgentsSiteState_map_and_set.Map.fold
           (fun _ list (error, wake_up) ->
@@ -547,9 +552,9 @@ module Domain = struct
           map (error, wake_up))
       rule_tuples (error, wake_up)
 
-  let add_rules_tuples_into_wake_up_relation' parameters error store_map wake_up
-      =
-    Ckappa_sig.Rule_map_and_set.Map.fold
+  let add_rules_tuples_into_wake_up_relation' ?start parameters error store_map
+      wake_up =
+    Ckappa_sig.Rule_map_and_set.Map.fold ?start
       (fun rule_id map (error, wake_up) ->
         Parallel_bonds_type.PairAgentsSitesStates_map_and_set.Map.fold
           (fun ( _,
@@ -579,9 +584,15 @@ module Domain = struct
   (* fold over all the rules, all the tuples of interest, all the sites in
      these tuples, and apply the function Common_static.add_dependency_site_rule
      to update the wake_up relation *)
-  let complete_wake_up_relation static error wake_up =
+  let complete_wake_up_relation ?patch static error wake_up =
+    let start =
+      match patch with
+      | None -> None
+      | Some a -> Some a.Diff.next_rule
+    in
     let parameters = get_parameter static in
     (*fst site created a parallel bonds*)
+    (* TO DO make this incremental *)
     let store_rule_double_bonds_rhs = get_rule_double_bonds_rhs static in
     let store_rule_double_bonds_lhs = get_rule_double_bonds_lhs static in
     (*----------------------------------------------------*)
@@ -593,21 +604,21 @@ module Domain = struct
     in
     (*----------------------------------------------------*)
     let error, wake_up =
-      add_rules_tuples_into_wake_up_relation' parameters error
+      add_rules_tuples_into_wake_up_relation' ?start parameters error
         store_rule_double_bonds_rhs wake_up
     in
     let error, wake_up =
-      add_rules_tuples_into_wake_up_relation' parameters error
+      add_rules_tuples_into_wake_up_relation' ?start parameters error
         store_rule_double_bonds_lhs wake_up
     in
     (*----------------------------------------------------*)
     let error, wake_up =
-      add_rules_tuples_into_wake_up_relation parameters error
+      add_rules_tuples_into_wake_up_relation ?start parameters error
         store_fst_site_create_parallel_bonds_rhs wake_up
     in
     (*----------------------------------------------------*)
     let error, wake_up =
-      add_rules_tuples_into_wake_up_relation parameters error
+      add_rules_tuples_into_wake_up_relation ?start parameters error
         store_snd_site_create_parallel_bonds_rhs wake_up
     in
     error, wake_up
@@ -617,18 +628,18 @@ module Domain = struct
     is empty then returns false, if it has parallel bonds, returns
     true.*)
 
-  let compute_value_init static dynamic error init_state =
+  let compute_value_init ~new_init static dynamic error init_state =
+    let _ = new_init in
     let parameters = get_parameter static in
     let tuples_of_interest = get_tuples_of_interest static in
     let kappa_handler = get_kappa_handler static in
     let bdu_handler = get_mvbdu_handler dynamic in
-    let restriction_bdu = get_restriction_mvbdu static in
     (*value of parallel and non parallel bonds*)
     let store_result = get_value dynamic in
     let error, (bdu_handler, store_result) =
       Parallel_bonds_init.collect_parallel_or_not_bonds_init parameters
         kappa_handler bdu_handler error tuples_of_interest init_state
-        store_result restriction_bdu
+        store_result
     in
     let dynamic = set_mvbdu_handler bdu_handler dynamic in
     let dynamic = set_value store_result dynamic in
@@ -636,23 +647,37 @@ module Domain = struct
 
   (*************************************************************)
 
-  let add_initial_state static dynamic error species =
-    let event_list = [] in
-    (*parallel bonds in the initial states*)
-    let error, dynamic = compute_value_init static dynamic error species in
-    error, dynamic, event_list
+  let add_initial_state ~new_init ?patch ?modified_agents static dynamic error
+      species =
+    if not new_init then
+      error, dynamic, []
+    else (
+      let _ = modified_agents, patch in
+      let event_list = [] in
+      (*parallel bonds in the initial states*)
+      let error, dynamic =
+        compute_value_init ~new_init static dynamic error species
+      in
+      error, dynamic, event_list
+    )
 
   (*************************************************************)
   (* if a parallel bound occurs on the lhs, check that this is possible *)
 
   let common_scan parameters error bdu_handler tuples_of_interest store_value
       list guard_mvbdu =
+    let error, bdu_handler, bdu_true =
+      Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
+    in
+    let error, bdu_handler, bdu_false =
+      Ckappa_sig.Views_bdu.mvbdu_false parameters bdu_handler error
+    in
     let rec scan list error bdu_handler precondition_guard_mvbdu =
       match list with
       | [] -> error, true, bdu_handler, precondition_guard_mvbdu
       | (tuple, parallel_or_not) :: tail ->
         let pair = Parallel_bonds_type.project2 tuple in
-        let error, bdu_handler, next_mvbdu =
+        let error, next_mvbdu =
           match
             Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map
             .find_option_without_logs parameters error pair store_value
@@ -663,19 +688,18 @@ module Domain = struct
               Parallel_bonds_type.PairAgentSitesStates_map_and_set.Set.mem pair
                 tuples_of_interest
             then
-              Ckappa_sig.Views_bdu.mvbdu_false parameters bdu_handler error
+              error, bdu_false
             else
-              Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
-          | error, Some v -> error, bdu_handler, v
+              error, bdu_true
+          | error, Some v -> error, v
         in
         (*matching the value on the lhs*)
         let error, bdu_handler, mvbdu_inter_parallel_or_not =
           add_first_variable_to_mvbdu parameters bdu_handler error
             parallel_or_not next_mvbdu
         in
-        let error, bdu_handler, is_false =
-          Ckappa_sig.mvbdu_is_false_for_guards parameters bdu_handler error
-            mvbdu_inter_parallel_or_not
+        let is_false =
+          Ckappa_sig.Views_bdu.equal mvbdu_inter_parallel_or_not bdu_false
         in
         if is_false then
           error, false, bdu_handler, precondition_guard_mvbdu
@@ -685,12 +709,11 @@ module Domain = struct
               error mvbdu_inter_parallel_or_not
           in
           let error, bdu_handler, precondition_guard_mvbdu =
-            Ckappa_sig.mvbdu_and_for_guards parameters bdu_handler error
+            Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
               precondition_guard_mvbdu next_guard_mvbdu
           in
-          let error, bdu_handler, is_false =
-            Ckappa_sig.mvbdu_is_false_for_guards parameters bdu_handler error
-              precondition_guard_mvbdu
+          let is_false =
+            Ckappa_sig.Views_bdu.equal bdu_false precondition_guard_mvbdu
           in
           if is_false then
             error, false, bdu_handler, precondition_guard_mvbdu
@@ -769,7 +792,9 @@ module Domain = struct
           [] (List.rev list)
       | Analyzer_headers.Embeddings -> list
     in
-    let store_value = get_value dynamic in
+    let error, dynamic, store_value =
+      get_value_without_working_set_vars parameters error static dynamic
+    in
     let bdu_handler = get_mvbdu_handler dynamic in
     let error, bdu_handler, mvbdu_true =
       Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error
@@ -806,23 +831,35 @@ module Domain = struct
          (idy, (y, x))
          map
 
-  let can_only_be_parallel_bond parameters error dynamic mvbdu =
+  let can_only_be_parallel_bond parameters error dynamic mvbdu acc =
     let bdu_handler = get_mvbdu_handler dynamic in
-    let error, bdu_handler, can_be_non_parallel =
-      add_first_variable_to_mvbdu parameters bdu_handler error false mvbdu
+    let error, bdu_handler, can_only_be_parallel =
+      add_first_variable_to_mvbdu parameters bdu_handler error true mvbdu
     in
-    let error, bdu_handler, is_false =
-      Ckappa_sig.mvbdu_is_false_for_guards parameters bdu_handler error
-        can_be_non_parallel
+    let error, bdu_handler, mvbdu =
+      Ckappa_sig.Views_bdu.mvbdu_and parameters bdu_handler error
+        can_only_be_parallel acc
     in
     let dynamic = set_mvbdu_handler bdu_handler dynamic in
-    error, dynamic, is_false
+    error, dynamic, mvbdu
 
   type pos = Fst | Snd
 
   let apply_gen pos parameters error static dynamic precondition rule_id rule =
     let closure = get_closure static in
     let store_value = get_value dynamic in
+    let error, dynamic, mvbdu_false, mvbdu_true =
+      let handler = get_mvbdu_handler dynamic in
+      let error, handler, mvbdu_false =
+        Ckappa_sig.Views_bdu.mvbdu_false parameters handler error
+      in
+      let error, handler, mvbdu_true =
+        Ckappa_sig.Views_bdu.mvbdu_true parameters handler error
+      in
+      let dynamic = set_mvbdu_handler handler dynamic in
+      error, dynamic, mvbdu_false, mvbdu_true
+    in
+
     let store_site_create_parallel_bonds_rhs =
       match pos with
       | Fst -> get_fst_site_create_parallel_bonds_rhs static
@@ -910,7 +947,7 @@ module Domain = struct
                       (agent_id, (z', t'))
                       store_result
                   with
-                  | error, None -> error, Usual_domains.Undefined
+                  | error, None -> error, mvbdu_false
                   | error, Some value -> error, value
                 in
                 (*------------------------------------------------------*)
@@ -941,51 +978,80 @@ module Domain = struct
                     error, dynamic, precondition, store_result
                   | _ :: _ :: _, _ :: _ :: _ | [ _ ], _ | _, [ _ ] ->
                     (*general case*)
-                    let error, potential_list =
+                    let handler = get_mvbdu_handler dynamic in
+                    let error, handler, potential_list =
                       List.fold_left
-                        (fun (error, current_list) pre_state ->
+                        (fun (error, handler, current_list) (pre_state, g) ->
                           List.fold_left
-                            (fun (error, current_list) pre_state' ->
-                              let tuple =
+                            (fun (error, handler, current_list) (pre_state', g') ->
+                              let error, handler, g_and =
+                                Ckappa_sig.Views_bdu.mvbdu_and parameters
+                                  handler error g g'
+                              in
+                              let tuple, _tuple' =
                                 match pos with
                                 | Fst ->
-                                  ( ( agent_id,
-                                      agent_type,
-                                      site_specified,
-                                      site_unspecified,
-                                      state_specified,
-                                      pre_state ),
-                                    ( agent_id',
-                                      agent_type',
-                                      site_specified',
-                                      site_unspecified',
-                                      state_specified',
-                                      pre_state' ) )
+                                  ( ( ( agent_id,
+                                        agent_type,
+                                        site_specified,
+                                        site_unspecified,
+                                        state_specified,
+                                        pre_state ),
+                                      ( agent_id',
+                                        agent_type',
+                                        site_specified',
+                                        site_unspecified',
+                                        state_specified',
+                                        pre_state' ) ),
+                                    ( ( agent_type,
+                                        site_specified,
+                                        site_unspecified,
+                                        state_specified,
+                                        pre_state ),
+                                      ( agent_type',
+                                        site_specified',
+                                        site_unspecified',
+                                        state_specified',
+                                        pre_state' ) ) )
                                 | Snd ->
-                                  ( ( agent_id,
-                                      agent_type,
-                                      site_unspecified,
-                                      site_specified,
-                                      pre_state,
-                                      state_specified ),
-                                    ( agent_id',
-                                      agent_type',
-                                      site_unspecified',
-                                      site_specified',
-                                      pre_state',
-                                      state_specified' ) )
+                                  ( ( ( agent_id,
+                                        agent_type,
+                                        site_unspecified,
+                                        site_specified,
+                                        pre_state,
+                                        state_specified ),
+                                      ( agent_id',
+                                        agent_type',
+                                        site_unspecified',
+                                        site_specified',
+                                        pre_state',
+                                        state_specified' ) ),
+                                    ( ( agent_type,
+                                        site_unspecified,
+                                        site_specified,
+                                        pre_state,
+                                        state_specified ),
+                                      ( agent_type',
+                                        site_unspecified',
+                                        site_specified',
+                                        pre_state',
+                                        state_specified' ) ) )
                               in
-                              let potential_list = tuple :: current_list in
-                              error, potential_list)
-                            (error, current_list) state_list')
-                        (error, []) state_list
+                              let potential_list =
+                                (tuple, g_and) :: current_list
+                              in
+                              error, handler, potential_list)
+                            (error, handler, current_list)
+                            state_list')
+                        (error, handler, []) state_list
                     in
+                    let dynamic = set_mvbdu_handler handler dynamic in
                     (*------------------------------------------------------*)
                     (*fold over a potential list and compare with parallel
                       list*)
                     let error, dynamic, precondition, value =
                       List.fold_left
-                        (fun (error, dynamic, precondition, value) (x', y') ->
+                        (fun (error, dynamic, precondition, value) ((x', y'), g) ->
                           let pre_state_other, pre_state_other' =
                             match pos with
                             | Fst ->
@@ -1005,13 +1071,18 @@ module Domain = struct
                             not
                               (pre_state_other = state_unspecified
                               && pre_state_other' = state_unspecified')
-                          then (
-                            (* Not the good states *)
-                            let new_value =
-                              Usual_domains.lub value Usual_domains.Undefined
-                            in
-                            error, dynamic, precondition, new_value
-                          ) else (
+                          then
+                            ( (* VERIFIER ICI !!!! *)
+
+                              (* Not the good states *)
+                              (* let new_value =
+                                   Usual_domains.lub value Usual_domains.Undefined
+                                 in*)
+                              error,
+                              dynamic,
+                              precondition,
+                              (*new_*) value )
+                          else (
                             (* compatible states *)
                             let error, dynamic, precondition, update_value =
                               let error, closure_list =
@@ -1022,10 +1093,11 @@ module Domain = struct
                                   (z', t') closure
                               in
                               let error, dynamic, precondition, bool =
-                                let rec aux error dynamic precondition l =
+                                let rec aux error dynamic precondition l acc =
                                   match l with
-                                  | [] -> error, dynamic, precondition, false
+                                  | [] -> error, dynamic, precondition, acc
                                   | h :: t ->
+                                    (* TO DO USE THE GUARDS *)
                                     let ( site_bond_test,
                                           site_bond_test',
                                           state_bond_test,
@@ -1036,9 +1108,9 @@ module Domain = struct
                                     in
 
                                     let error, b, dynamic =
-                                      let rec aux2 error l dynamic =
+                                      let rec aux2 error l dynamic acc =
                                         match l with
-                                        | [] -> error, false, dynamic
+                                        | [] -> error, acc, dynamic
                                         | ( site_clo_1',
                                             _site_clo_2',
                                             state_clo_1',
@@ -1087,43 +1159,45 @@ module Domain = struct
                                                   store_value
                                               with
                                               | error, None ->
-                                                error, true, dynamic
+                                                error, mvbdu_true, dynamic
                                               | error, Some mvbdu ->
                                                 let ( error,
                                                       dynamic,
                                                       is_parallel_bond ) =
                                                   can_only_be_parallel_bond
                                                     parameters error dynamic
-                                                    mvbdu
+                                                    mvbdu acc
                                                 in
-                                                if is_parallel_bond then
-                                                  error, true, dynamic
-                                                else
-                                                  aux2 error tail dynamic
+                                                aux2 error tail dynamic
+                                                  is_parallel_bond
                                             ) else
                                               aux2 error tail dynamic
+                                                acc (* TO DO *)
                                           else
-                                            aux2 error tail dynamic
+                                            aux2 error tail dynamic acc
                                       in
                                       aux2 error closure_list dynamic
+                                        acc (* TO DO *)
                                     in
-                                    if b then
-                                      error, dynamic, precondition, true
-                                    else
-                                      aux error dynamic precondition t
+                                    aux error dynamic precondition t b
                                 in
                                 aux error dynamic precondition closure_list
+                                  mvbdu_true
                               in
-                              if bool then
-                                ( error,
-                                  dynamic,
-                                  precondition,
-                                  Usual_domains.Val true )
-                              else
-                                error, dynamic, precondition, Usual_domains.Any
+
+                              error, dynamic, precondition, bool
                             in
-                            let new_value =
-                              Usual_domains.lub value update_value
+                            let bdu_handler = get_mvbdu_handler dynamic in
+                            let error, bdu_handler, update_value =
+                              Ckappa_sig.Views_bdu.mvbdu_and parameters
+                                bdu_handler error update_value g
+                            in
+                            let error, bdu_handler, new_value =
+                              Ckappa_sig.Views_bdu.mvbdu_or parameters
+                                bdu_handler error value update_value
+                            in
+                            let dynamic =
+                              set_mvbdu_handler bdu_handler dynamic
                             in
                             error, dynamic, precondition, new_value
                           ))
@@ -1164,17 +1238,6 @@ module Domain = struct
           (error, modified_sites) [ x; y; z; t ])
       store_set (error, modified_sites)
 
-  (*if it is not the first time it is apply then do not apply *)
-
-  let can_we_prove_this_is_not_the_first_application precondition =
-    match Communication.is_the_rule_applied_for_the_first_time precondition with
-    | Usual_domains.Sure_value b ->
-      if b then
-        true
-      else
-        false
-    | Usual_domains.Maybe -> false
-
   let apply_rule static dynamic error rule_id precondition =
     (*--------------------------------------------------------------*)
     let parameters = get_parameter static in
@@ -1182,8 +1245,9 @@ module Domain = struct
     let error, dynamic, precondition_mvbdu =
       get_state_of_guard_parameters parameters dynamic error precondition
     in
-    let bdu_handler = get_mvbdu_handler dynamic in
-    let restriction_mvbdu = get_restriction_mvbdu static in
+
+    (*let error, bdu_handler, bdu_true = Ckappa_sig.Views_bdu.mvbdu_true parameters bdu_handler error in
+      let error, bdu_handler, bdu_false = Ckappa_sig.Views_bdu.mvbdu_false parameters bdu_handler error in *)
     let error, modified_sites =
       Communication.init_sites_working_list parameters error
     in
@@ -1199,6 +1263,7 @@ module Domain = struct
       let dump_title () =
         if
           local_trace
+          || Remanent_parameters.get_trace parameters
           || Remanent_parameters.get_dump_reachability_analysis_diff parameters
         then (
           let () =
@@ -1243,43 +1308,39 @@ module Domain = struct
           true
         )
       in
-      let error, store_value =
+      let bdu_handler = get_mvbdu_handler dynamic in
+      let error, (bdu_handler, store_value) =
         Parallel_bonds_type.PairAgentsSitesStates_map_and_set.Map.fold2
           parameters error
-          (fun parameters error x value store_result ->
-            let error, store_result =
-              Parallel_bonds_type.add_value_from_refined_tuple parameters error
-                x value store_result
+          (fun parameters error x value (bdu_handler, store_result) ->
+            Parallel_bonds_type.add_value_mvbdu_from_refined_tuple parameters
+              error x bdu_handler store_result value)
+          (fun parameters error x value (bdu_handler, store_result) ->
+            Parallel_bonds_type.add_value_mvbdu_from_refined_tuple parameters
+              error x bdu_handler store_result value)
+          (fun parameters error x value1 value2 (bdu_handler, store_result) ->
+            let error, bdu_handler, new_value =
+              Ckappa_sig.Views_bdu.mvbdu_or parameters bdu_handler error value1
+                value2
             in
-            error, store_result)
-          (fun parameters error x value store_result ->
-            let error, store_result =
-              Parallel_bonds_type.add_value_from_refined_tuple parameters error
-                x value store_result
-            in
-            error, store_result)
-          (fun parameters error x value1 value2 store_result ->
-            let new_value = Usual_domains.lub value1 value2 in
-            let error, store_result =
-              Parallel_bonds_type.add_value_from_refined_tuple parameters error
-                x new_value store_result
-            in
-            error, store_result)
+            Parallel_bonds_type.add_value_mvbdu_from_refined_tuple parameters
+              error x bdu_handler store_result new_value)
           store_value1 store_value2
-          Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty
+          ( bdu_handler,
+            Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty )
       in
       (*--------------------------------------------------------------*)
       (*if it belongs to non parallel bonds then false*)
       (*deal with creation*)
       let store_parallel_map =
-        if can_we_prove_this_is_not_the_first_application precondition then
-          (*it is not applied for the first time.
-            Sure_value is true then compute the double bonds on the rhs*)
-          get_rule_double_bonds_rhs static
-        else
-          (*it is applied for the first time.
-            Sure_value is false then it is empty*)
-          Ckappa_sig.Rule_map_and_set.Map.empty
+        (*if can_we_prove_this_is_not_the_first_application precondition then*)
+        (*it is not applied for the first time.
+          Sure_value is true then compute the double bonds on the rhs*)
+        get_rule_double_bonds_rhs static
+        (* else
+           (*it is applied for the first time.
+             Sure_value is false then it is empty*)
+           Ckappa_sig.Rule_map_and_set.Map.empty*)
       in
       (*--------------------------------------------------------------*)
       let error, double_rhs_list =
@@ -1291,30 +1352,39 @@ module Domain = struct
           error, Parallel_bonds_type.PairAgentsSitesStates_map_and_set.Map.empty
         | error, Some m -> error, m
       in
-      let error, store_non_parallel =
+      let error, bdu_handler, store_non_parallel =
         Parallel_bonds_type.PairAgentsSitesStates_map_and_set.Map.fold
-          (fun (_, y) b (error, store_result) ->
+          (fun (_, y) b (error, bdu_handler, store_result) ->
             if b then
-              error, store_result
+              error, bdu_handler, store_result
             else (
+              let error, bdu_handler, data =
+                Parallel_bonds_type.add_parallel_bond_lattice_variable_to_mvbdu
+                  parameters bdu_handler error
+                  (Usual_domains.Val (false, precondition_mvbdu))
+                  precondition_mvbdu
+              in
               let error, store_result =
                 Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map
-                .add_or_overwrite parameters error y (Usual_domains.Val false)
-                  store_result
+                .add_or_overwrite parameters error y data store_result
               in
-              error, store_result
+              error, bdu_handler, store_result
             ))
           double_rhs_list
-          (error, Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty)
+          ( error,
+            bdu_handler,
+            Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty )
       in
+      (*let dynamic = set_mvbdu_handler bdu_handler dynamic in*)
       (*--------------------------------------------------------------*)
       (*fold with store_value above*)
       let error, map_value = error, store_value in
       let bool =
         if
-          bool
-          || Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.is_empty
-               store_non_parallel
+          false
+          && (bool
+             || Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map
+                .is_empty store_non_parallel)
         then
           bool
         else (
@@ -1329,17 +1399,20 @@ module Domain = struct
           (fun parameters error x value (bdu_handler, store_set, store_result) ->
             Parallel_bonds_type.add_value_and_event parameters error
               kappa_handler x value store_set store_result precondition_mvbdu
-              bdu_handler restriction_mvbdu)
+              bdu_handler)
           (fun parameters error x value (bdu_handler, store_set, store_result) ->
             Parallel_bonds_type.add_value_and_event parameters error
               kappa_handler x value store_set store_result precondition_mvbdu
-              bdu_handler restriction_mvbdu)
+              bdu_handler)
           (fun parameters error x value1 value2
                (bdu_handler, store_set, store_result) ->
-            let new_value = Usual_domains.lub value1 value2 in
+            let error, bdu_handler, new_value =
+              Ckappa_sig.Views_bdu.mvbdu_or parameters bdu_handler error value1
+                value2
+            in
             Parallel_bonds_type.add_value_and_event parameters error
               kappa_handler x new_value store_set store_result
-              precondition_mvbdu bdu_handler restriction_mvbdu)
+              precondition_mvbdu bdu_handler)
           map_value store_non_parallel
           ( bdu_handler,
             Parallel_bonds_type.PairAgentSite_map_and_set.Set.empty,
@@ -1354,27 +1427,37 @@ module Domain = struct
       in
       (*--------------------------------------------------------------*)
       (*if it belongs to parallel bonds then true*)
-      let error, store_parallel =
+      let error, bdu_handler, store_parallel =
         Parallel_bonds_type.PairAgentsSitesStates_map_and_set.Map.fold
-          (fun (x, y) b (error, store_result) ->
+          (fun (x, y) b (error, bdu_handler, store_result) ->
             if b then (
               let pair = Parallel_bonds_type.project2 (x, y) in
+              let error, bdu_handler, data =
+                Parallel_bonds_type.add_parallel_bond_lattice_variable_to_mvbdu
+                  parameters bdu_handler error
+                  (Usual_domains.Val (true, precondition_mvbdu))
+                  precondition_mvbdu
+              in
               let error, store_result =
                 Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map
-                .add_or_overwrite parameters error pair (Usual_domains.Val true)
-                  store_result
+                .add_or_overwrite parameters error pair data store_result
               in
-              error, store_result
+              error, bdu_handler, store_result
             ) else
-              error, store_result)
+              error, bdu_handler, store_result)
           double_rhs_list
-          (error, Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty)
+          ( error,
+            bdu_handler,
+            Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.empty )
       in
+
+      (*let dynamic = set_mvbdu_handler bdu_handler dynamic in*)
+
       (*--------------------------------------------------------------*)
       (*fold over the store_value and parallel bond value *)
       let bool =
         if
-          bool
+          (false && bool)
           || Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.is_empty
                store_parallel
         then
@@ -1390,7 +1473,7 @@ module Domain = struct
           (fun x value (error, (bdu_handler, store_set, store_result)) ->
             Parallel_bonds_type.add_value_and_event parameters error
               kappa_handler x value store_set store_result precondition_mvbdu
-              bdu_handler restriction_mvbdu)
+              bdu_handler)
           store_parallel
           (*get the store_set from the previous result*)
           (error, (bdu_handler, store_set, store_result))
@@ -1405,6 +1488,7 @@ module Domain = struct
         if
           bool
           && (local_trace
+             || Remanent_parameters.get_trace parameters
              || Remanent_parameters.get_dump_reachability_analysis_diff
                   parameters)
         then
@@ -1438,10 +1522,9 @@ module Domain = struct
     let _ = dead_rules in
     let kappa_handler = get_kappa_handler static in
     let parameters = get_parameter static in
-    let bdu_handler = get_mvbdu_handler dynamic in
     let log = loggers in
     (*-------------------------------------------------------*)
-    let error, bdu_handler =
+    let error, dynamic =
       if Remanent_parameters.get_dump_reachability_analysis_result parameters
       then (
         let () =
@@ -1451,21 +1534,23 @@ module Domain = struct
           Loggers.fprintf log
             "------------------------------------------------------------\n"
         in
-        let store_value = get_value dynamic in
-        let restriction_bdu = get_restriction_mvbdu static in
+        let error, dynamic, store_value =
+          get_value_without_working_set_vars parameters error static dynamic
+        in
+        let bdu_handler = get_mvbdu_handler dynamic in
         let error, bdu_handler =
           Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.fold
             (fun tuple value (error, bdu_handler) ->
               Parallel_bonds_type.print_parallel_constraint ~verbose:true
                 ~sparse:true ~final_resul:true ~dump_any:true parameters error
-                kappa_handler tuple value bdu_handler restriction_bdu)
+                kappa_handler tuple value bdu_handler)
             store_value (error, bdu_handler)
         in
-        error, bdu_handler
+        let dynamic = set_mvbdu_handler bdu_handler dynamic in
+        error, dynamic
       ) else
-        error, bdu_handler
+        error, dynamic
     in
-    let dynamic = set_mvbdu_handler bdu_handler dynamic in
     error, dynamic, ()
 
   (***********************************************************)
@@ -1519,6 +1604,7 @@ module Domain = struct
   let export_with_formula parameters error kappa_handler bdu_handler
       parallel_bond_mvbdu non_parallel_bond_mvbdu current_list parallel_is_true
       non_parallel_is_true t_same t_distinct t_precondition =
+    let error, () = Exception.warn parameters error __POS__ Exit () in
     let build_lemma t_1 refine current_list =
       let lemma_internal =
         { Public_data.hyp = t_1; Public_data.refinement = refine }
@@ -1552,10 +1638,11 @@ module Domain = struct
     let _ = static in
     let parameters = get_parameter static in
     let kappa_handler = get_kappa_handler static in
-    let store_value = get_value dynamic in
+    let error, dynamic, store_value =
+      get_value_without_working_set_vars parameters error static dynamic
+    in
     let domain_name = "Parallel bonds" in
     let bdu_handler = get_mvbdu_handler dynamic in
-    let restriction_bdu = get_restriction_mvbdu static in
     (*string * 'site_graph lemma list : head*)
     let error, bdu_handler, current_lemma_list =
       Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.fold
@@ -1570,7 +1657,7 @@ module Domain = struct
                 parallel_is_false,
                 non_parallel_is_false ) =
             Parallel_bonds_type.compute_mvbdus_and_parallel_constraints
-              parameters bdu_handler error value restriction_bdu
+              parameters bdu_handler error value
           in
           let (agent, site, site', _, _), (agent'', site'', site''', _, _) =
             tuple
@@ -1688,22 +1775,55 @@ module Domain = struct
     let dynamic = set_mvbdu_handler bdu_handler dynamic in
     (*------------------------------------------------------------------*)
     (*internal constraint list*)
-    let internal_constraints_list =
-      Remanent_state.get_internal_constraints_list kasa_state
+    let internal_constraint_list =
+      Remanent_state.get_internal_constraint_list kasa_state
     in
-    let error, internal_constraints_list =
-      match internal_constraints_list with
+    let error, internal_constraint_list =
+      match internal_constraint_list with
       | None -> Exception.warn parameters error __POS__ Exit []
       | Some l -> error, l
     in
     let pair_list =
-      (domain_name, List.rev current_lemma_list) :: internal_constraints_list
+      (domain_name, List.rev current_lemma_list) :: internal_constraint_list
     in
     let kasa_state =
-      Remanent_state.set_internal_constraints_list pair_list kasa_state
+      Remanent_state.set_internal_constraint_list pair_list kasa_state
     in
     error, dynamic, kasa_state
 
   let get_dead_rules _static _dynamic = Analyzer_headers.dummy_dead_rules
   let get_side_effects _static _dynamic = Analyzer_headers.dummy_side_effects
+
+  let enable_or_disable_rule static dynamic error cc_compil =
+    let error, global_dynamic, global_static_information =
+      Analyzer_headers.set_cc_compil cc_compil static.global_static_information
+        dynamic.global error
+    in
+    let static = { static with global_static_information } in
+    let dynamic =
+      {
+        local = { dynamic.local with store_value_current_working_set = None };
+        global = global_dynamic;
+      }
+    in
+    error, dynamic, static
+
+  let map_store_value parameters error handler f store_value =
+    let error, handler, store_value =
+      Parallel_bonds_type.PairAgentSitesStates_map_and_set.Map.map_with_logs
+        parameters error handler f store_value
+    in
+    error, handler, store_value
+
+  let map_mvbdu f errors static dynamic =
+    let parameters = get_parameter static in
+    let handler = get_mvbdu_handler dynamic in
+    let local = get_local_dynamic_information dynamic in
+    let errors, handler, store_value =
+      map_store_value parameters errors handler f local.store_value
+    in
+    let local = { local with store_value } in
+    let dynamic = set_local_dynamic_information local dynamic in
+    let dynamic = set_mvbdu_handler handler dynamic in
+    errors, (static, dynamic)
 end

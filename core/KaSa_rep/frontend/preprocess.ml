@@ -78,6 +78,7 @@ let empty_e_rule handler error =
       Cckappa_sig.e_rule_label_dot = None;
       Cckappa_sig.e_rule_initial_direction = Ckappa_sig.Direct;
       Cckappa_sig.e_rule_guard_string = None;
+      Cckappa_sig.e_rule_working_set_id = None;
       Cckappa_sig.e_rule_rule =
         {
           Ckappa_sig.position = Loc.dummy;
@@ -92,7 +93,7 @@ let empty_e_rule handler error =
           Ckappa_sig.ast_no_rate = "";
           Ckappa_sig.original_ast = "";
           Ckappa_sig.original_ast_no_rate = "";
-          Ckappa_sig.from_a_biderectional_rule = false;
+          Ckappa_sig.from_a_bidirectional_rule = false;
         };
       Cckappa_sig.e_rule_c_rule = rule;
     } )
@@ -1137,7 +1138,14 @@ let translate_view parameters error handler (k : Ckappa_sig.c_agent_id)
       question_marks,
       delta,
       if
+        true
+        || (* We do not use dead agent any longer *)
         deadlink == dead_link_sites
+        (* disable this feature for incremental analysis *)
+        (* The optimization for syntactic dead rules can be extended, *)
+        (* but it requires some materials *)
+        (* In the meantim, deal with them as other agents*)
+        && deadlink == dead_link_sites
         && deadstate == dead_state_sites
         && deadsites == dead_sites
       then
@@ -1164,16 +1172,13 @@ let translate_view parameters error handler (k : Ckappa_sig.c_agent_id)
 
 let translate_guard parameters error handler guard =
   let convert (guard_p_name, loc) error =
-    let error, (bool, output) =
-      Ckappa_sig.Dictionary_of_guards.allocate_bool parameters error
-        Ckappa_sig.compare_unit_guard_parameter guard_p_name ()
-        Misc_sa.const_unit handler.Cckappa_sig.guard_parameters_dic
+    let error, (i, b) =
+      Handler.guard_of_string parameters handler guard_p_name error
     in
-    match bool, output with
-    | _, None | true, _ ->
-      Exception.warn parameters error __POS__ Exit
-        (Ckappa_sig.dummy_guard_parameter, loc)
-    | _, Some (i, _, _, _) -> error, (i, loc)
+    if b then
+      error, (i, loc)
+    else
+      Exception.warn parameters error __POS__ Exit (i, loc)
   in
   match guard with
   | None -> error, None
@@ -1491,8 +1496,8 @@ let check_freeness parameters lhs source (error, half_release_set) =
         Cckappa_sig.Address_map_and_set.Set.add_when_not_in parameters error
           source half_release_set))
 
-let translate_rule parameters error handler rule =
-  let label, guard_string, (rule, position) = rule in
+let translate_rule parameters error handler
+    (ws_id, label, guard_string, (rule, position)) =
   let direction = rule.Ckappa_sig.interprete_delta in
   let error, c_rule_lhs, question_marks_l, delta_l =
     translate_mixture parameters error handler ~creation:false
@@ -2072,6 +2077,10 @@ let translate_rule parameters error handler rule =
       Cckappa_sig.e_rule_label_dot = label_dot;
       Cckappa_sig.e_rule_initial_direction = direction;
       Cckappa_sig.e_rule_guard_string = guard_string;
+      Cckappa_sig.e_rule_working_set_id =
+        (match ws_id with
+        | None -> None
+        | Some ws_id -> Some (Ckappa_sig.working_set_index_of_int ws_id));
       Cckappa_sig.e_rule_rule = rule;
       Cckappa_sig.e_rule_c_rule =
         {
@@ -2130,34 +2139,41 @@ let lift_allowing_question_marks parameters handler error x =
   in
   clean_question_marks parameters a c b
 
-let translate_pert_init error guard (alg, _) (c_alg, _) mixture c_mixture _pos'
-    =
+let translate_pert_init error guard ws_id (alg, _) (c_alg, _) mixture c_mixture
+    pos' =
   ( error,
     {
       Cckappa_sig.e_init_guard = guard;
+      Cckappa_sig.e_init_working_set_id = ws_id;
       Cckappa_sig.e_init_factor = alg;
       Cckappa_sig.e_init_c_factor = c_alg;
       Cckappa_sig.e_init_mixture = mixture;
       Cckappa_sig.e_init_c_mixture = c_mixture;
+      Cckappa_sig.e_init_position = pos';
     } )
 
 let alg_with_pos_map = Prepreprocess.map_with_pos Prepreprocess.alg_map
 
 let translate_init parameters error handler
-    (guard_string, (alg, pos_alg), init_t) =
+    (ws_id, (guard_string, (alg, pos_alg), init_t)) =
   let error, c_alg =
     Prepreprocess.alg_map
       (lift_allowing_question_marks parameters handler)
       error alg
   in
   let error, guard = translate_guard parameters error handler guard_string in
+  let ws_id =
+    match ws_id with
+    | None -> None
+    | Some ws_id -> Some (Ckappa_sig.working_set_index_of_int ws_id)
+  in
   match init_t with
   | Ast.INIT_MIX (mixture, pos') ->
     let error, c_mixture, _, _ =
       translate_mixture parameters error handler ~creation:true mixture
     in
-    translate_pert_init error guard (alg, pos_alg) (c_alg, pos_alg) mixture
-      c_mixture pos'
+    translate_pert_init error guard ws_id (alg, pos_alg) (c_alg, pos_alg)
+      mixture c_mixture pos'
   | Ast.INIT_TOK _ ->
     (*TO DO*)
     let error, dft = Cckappa_sig.dummy_init parameters error in
@@ -2222,7 +2238,7 @@ let translate_perturb parameters error handler
           Prepreprocess.modif_map
             (fun error ((_, pos) as x) ->
               let err, r =
-                translate_rule parameters error handler (None, None, x)
+                translate_rule parameters error handler (None, None, None, x)
               in
               err, (r.Cckappa_sig.e_rule_c_rule, pos))
             (lift_allowing_question_marks parameters handler)
@@ -2260,9 +2276,9 @@ let translate_c_compil parameters error handler compil =
   in
   let error, c_rules =
     List.fold_left
-      (fun (error, list) (r1, guard, r2) ->
+      (fun (error, list) (ws_id, r1, guard, r2) ->
         let error, c_rule =
-          translate_rule parameters error handler (r1, guard, r2)
+          translate_rule parameters error handler (ws_id, r1, guard, r2)
         in
         error, c_rule :: list)
       (error, []) compil.Ast.rules
@@ -2311,6 +2327,7 @@ let translate_c_compil parameters error handler compil =
       (List.rev c_signatures)
   in
   let n_rules = List.length c_rules in
+  let n_inits = List.length c_inits in
   let error, c_rules =
     Ckappa_sig.array_of_list_rule_id
       Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.create
@@ -2332,13 +2349,50 @@ let translate_c_compil parameters error handler compil =
       (List.rev c_perturbations)
   in
 
+  let error, c_working_set_valuations =
+    Mods.IntMap.fold
+      (fun id bool (error, valuations) ->
+        let guard_name = Ast.working_set_index_to_string id in
+        let error, (guard_p_id, b) =
+          Handler.guard_of_string parameters handler guard_name error
+        in
+        if b then (
+          let id = Ckappa_sig.working_set_index_of_int id in
+          Ckappa_sig.Ws_index_map_and_set.Map.add parameters error id
+            (guard_p_id, bool) valuations
+        ) else
+          error, valuations)
+      compil.Ast.working_set_values
+      (error, Ckappa_sig.Ws_index_map_and_set.Map.empty)
+  in
+
+  let error, rule_label_to_rule_id_map =
+    Ckappa_sig.Rule_nearly_Inf_Int_storage_Imperatif.fold parameters error
+      (fun parameters error rule_id enriched_rule rule_label_map ->
+        match enriched_rule.Cckappa_sig.e_rule_label with
+        | None -> error, rule_label_map
+        | Some (label, _) ->
+          let error, map =
+            Ckappa_sig.Rule_label_map_and_set.Map.add_or_overwrite parameters
+              error label rule_id rule_label_map
+          in
+          error, map)
+      c_rules handler.Cckappa_sig.rules_label_map
+  in
   ( error,
-    { handler with Cckappa_sig.nrules = n_rules; Cckappa_sig.nvars = n_vars },
+    {
+      handler with
+      Cckappa_sig.nrules = n_rules;
+      Cckappa_sig.ninits = n_inits;
+      Cckappa_sig.nvars = n_vars;
+      Cckappa_sig.rules_label_map = rule_label_to_rule_id_map;
+    },
     {
       Cckappa_sig.variables = c_variables;
       Cckappa_sig.signatures = c_signatures;
       Cckappa_sig.counter_default;
       Cckappa_sig.rules = c_rules;
+      Cckappa_sig.working_set_valuations = c_working_set_valuations;
       Cckappa_sig.observables = c_observables;
       Cckappa_sig.init = c_inits;
       Cckappa_sig.perturbations = c_perturbations;

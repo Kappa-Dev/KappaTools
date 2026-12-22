@@ -20,12 +20,15 @@ module type Composite_domain = sig
   type dynamic_information
 
   val initialize :
+    ?patch:static_information * dynamic_information * Diff.new_indexs ->
     Analyzer_headers.global_static_information ->
     Analyzer_headers.global_dynamic_information ->
     Exception.exceptions_caught_and_uncaught ->
     Exception.exceptions_caught_and_uncaught
     * static_information
     * dynamic_information
+    * (bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
+      * bool)
 
   type 'a zeroary =
     static_information ->
@@ -58,7 +61,13 @@ module type Composite_domain = sig
     Exception.exceptions_caught_and_uncaught * dynamic_information * 'd
 
   val next_rule : Ckappa_sig.c_rule_id option zeroary
-  val add_initial_state : (Analyzer_headers.initial_state, unit) unary
+
+  val add_initial_state :
+    new_init:bool ->
+    ?patch:Diff.new_indexs ->
+    ?modified_agents:
+      bool Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t * bool ->
+    (Analyzer_headers.initial_state, unit) unary
 
   val is_enabled :
     (Ckappa_sig.c_rule_id, Communication.precondition option) unary
@@ -88,6 +97,39 @@ module type Composite_domain = sig
     Analyzer_headers.global_dynamic_information ->
     dynamic_information ->
     dynamic_information
+
+  val get_global_static_information :
+    static_information -> Analyzer_headers.global_static_information
+
+  val get_parameters : static_information -> Remanent_parameters_sig.parameters
+  val enable_or_disable_rule : (Cckappa_sig.compil, static_information) unary
+  val get_working_set_mvbdu : static_information -> Ckappa_sig.Views_bdu.mvbdu
+
+  val set_working_set_mvbdu :
+    Ckappa_sig.Views_bdu.mvbdu -> static_information -> static_information
+
+  val get_guard_mvbdus :
+    static_information ->
+    Ckappa_sig.Views_bdu.mvbdu Ckappa_sig.Rule_setmap.Map.t
+
+  val set_guard_mvbdus :
+    Ckappa_sig.Views_bdu.mvbdu Ckappa_sig.Rule_setmap.Map.t ->
+    static_information ->
+    static_information
+
+  val map_mvbdu :
+    (Remanent_parameters_sig.parameters ->
+    Exception.exceptions_caught_and_uncaught ->
+    Ckappa_sig.Views_bdu.handler ->
+    Ckappa_sig.Views_bdu.mvbdu ->
+    Exception.exceptions_caught_and_uncaught
+    * Ckappa_sig.Views_bdu.handler
+    * Ckappa_sig.Views_bdu.mvbdu) ->
+    Exception.exceptions_caught_and_uncaught ->
+    static_information ->
+    dynamic_information ->
+    Exception.exceptions_caught_and_uncaught
+    * (static_information * dynamic_information)
 end
 
 module Make : functor (Domain : Analyzer_domain_sig.Domain) -> Composite_domain

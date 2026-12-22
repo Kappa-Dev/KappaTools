@@ -10,6 +10,7 @@ module type Set_with_logs = sig
   val is_empty : t -> bool
   val singleton : elt -> t
   val is_singleton : t -> bool
+  val of_list : elt list -> t
 
   val add :
     Remanent_parameters_sig.parameters ->
@@ -77,7 +78,7 @@ module type Set_with_logs = sig
   val equal : t -> t -> bool
   val subset : t -> t -> bool
   val iter : (elt -> unit) -> t -> unit
-  val fold : (elt -> 'a -> 'a) -> t -> 'a -> 'a
+  val fold : ?start:elt -> (elt -> 'a -> 'a) -> t -> 'a -> 'a
   val fold_inv : (elt -> 'a -> 'a) -> t -> 'a -> 'a
   val elements : t -> elt list
   val choose : t -> elt option
@@ -353,9 +354,22 @@ module type Map_with_logs = sig
     'b t ->
     Exception.exceptions_caught_and_uncaught
 
-  val fold : (elt -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
+  val fold : ?start:elt -> (elt -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
   val mapi : (elt -> 'a -> 'b) -> 'a t -> 'b t
   val map : ('a -> 'b) -> 'a t -> 'b t
+
+  val map_with_logs :
+    Remanent_parameters_sig.parameters ->
+    Exception.exceptions_caught_and_uncaught ->
+    'rem ->
+    (Remanent_parameters_sig.parameters ->
+    Exception.exceptions_caught_and_uncaught ->
+    'rem ->
+    'a ->
+    Exception.exceptions_caught_and_uncaught * 'rem * 'b) ->
+    'a t ->
+    Exception.exceptions_caught_and_uncaught * 'rem * 'b t
+
   val for_all : (elt -> 'a -> bool) -> 'a t -> bool
   val filter_one : (elt -> 'a -> bool) -> 'a t -> (elt * 'a) option
   val compare : ('a -> 'a -> int) -> 'a t -> 'a t -> int
@@ -406,6 +420,7 @@ module Make (S_both : SetMap.S) :
     let singleton = S_both.Set.singleton
     let is_singleton = S_both.Set.is_singleton
     let add = lift S_both.Set.add_with_logs
+    let of_list = S_both.Set.of_list
 
     let add_when_not_in p e x s =
       let e, _, s = (lift S_both.Set.add_while_testing_freshness) p e x s in
@@ -495,6 +510,27 @@ module Make (S_both : SetMap.S) :
            (fun a b c d e () -> h a b c d e, ())
            mapf mapg ())
 
+    let map_with_logs (parameter : Remanent_parameters_sig.parameters)
+        (error : Exception_without_parameter.exceptions_caught_and_uncaught)
+        handler f map =
+      let ( ( (error :
+                Exception_without_parameter.exceptions_caught_and_uncaught),
+              handler ),
+            map ) =
+        S_both.Map.map_with_logs
+          (fun (p : Remanent_parameters_sig.parameters) (a, b) s s_opt exn ->
+            let a = Exception.wrap p a s s_opt exn in
+            a, b)
+          parameter (error, handler)
+          (fun a (b, b') c ->
+            let a, b, c = f a b b' c in
+            (a, b), c)
+          map
+      in
+      ( (error : Exception_without_parameter.exceptions_caught_and_uncaught),
+        handler,
+        map )
+
     let fold2_sparse a b c = lift S_both.Map.fold2_sparse_with_logs a b c
     let iter2_sparse a b c = lift S_both.Map.iter2_sparse_with_logs a b c
     let diff a b c = lift S_both.Map.diff_with_logs a b c
@@ -556,6 +592,7 @@ module type Projection = sig
     Exception.exceptions_caught_and_uncaught * 'b map_b
 
   val monadic_proj_map_i :
+    ?patch:(elt_b -> bool) * 'b map_b ->
     (Remanent_parameters_sig.parameters ->
     Exception.exceptions_caught_and_uncaught ->
     elt_a ->
@@ -640,18 +677,28 @@ module Proj (A : S_with_logs) (B : S_with_logs) :
           MB.add_or_overwrite parameter error key_b (merge old data_a) map_b)
       map (error, MB.empty)
 
-  let monadic_proj_map_i f parameter error identity_elt merge map =
+  let monadic_proj_map_i ?patch f parameter error identity_elt merge map =
+    let p, init =
+      match patch with
+      | None -> (fun _ -> true), MB.empty
+      | Some (p, init) -> p, init
+    in
     MA.fold
       (fun key_a data_a (error, map_b) ->
         let error, key_b = f parameter error key_a in
-        match MB.find_option_without_logs parameter error key_b map_b with
-        | error, None ->
-          let error, data' = merge parameter error identity_elt key_a data_a in
-          MB.add_or_overwrite parameter error key_b data' map_b
-        | error, Some old ->
-          let error, data' = merge parameter error old key_a data_a in
-          MB.add_or_overwrite parameter error key_b data' map_b)
-      map (error, MB.empty)
+        if p key_b then (
+          match MB.find_option_without_logs parameter error key_b map_b with
+          | error, None ->
+            let error, data' =
+              merge parameter error identity_elt key_a data_a
+            in
+            MB.add_or_overwrite parameter error key_b data' map_b
+          | error, Some old ->
+            let error, data' = merge parameter error old key_a data_a in
+            MB.add_or_overwrite parameter error key_b data' map_b
+        ) else
+          error, map_b)
+      map (error, init)
 
   let monadic_proj_map f parameter error identity_elt merge map =
     monadic_proj_map_i f parameter error identity_elt

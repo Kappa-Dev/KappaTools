@@ -28,6 +28,8 @@ type refined_compilation =
     Ckappa_sig.mixture Ckappa_sig.rule )
   Ast.compil
 
+let rename_pos_parsing_compil = Ast.rename_pos_parsing_compil
+
 type quark_map = Quark_type.quarks
 type rule_id = int
 type var_id = int
@@ -65,8 +67,11 @@ let info_to_rule (s1, loc, direction, s2, _guard, id) =
     Public_data.rule_hidden = false;
   }
 
-type dead_agents = Public_data.dead_agents
-type agent_deadness_conditions = Public_data.agent_deadness_conditions
+type dead_agents = (Ckappa_sig.c_rule_id, int) Public_data.dead_agents
+
+type agent_deadness_conditions =
+  (Ckappa_sig.c_rule_id, int) Public_data.agent_deadness_conditions
+
 type separating_transitions = Public_data.separating_transitions
 
 (******************************************************************************)
@@ -119,7 +124,7 @@ type agent = string * (* agent name *)
 
 (***************************************************************************)
 
-type constraints_list = agent list Public_data.poly_constraints_list
+type constraint_list = agent list Public_data.poly_constraint_list
 
 let lemmas_list_of_json json =
   Public_data.lemmas_list_of_json_gen interface_of_json json
@@ -151,15 +156,17 @@ type internal_scc_decomposition =
   list
   list
 
-type ('static, 'dynamic) reachability_result = 'static * 'dynamic
+type ('global, 'static, 'dynamic) reachability_result =
+  ('global * 'static) * 'dynamic
+
 type subviews_info = unit
 
 type flow =
   Ckappa_sig.Site_union_find.t
   Ckappa_sig.Agent_type_quick_nearly_Inf_Int_storage_Imperatif.t
 
-type internal_constraints_list =
-  Site_graphs.KaSa_site_graph.t Public_data.poly_constraints_list
+type internal_constraint_list =
+  Site_graphs.KaSa_site_graph.t Public_data.poly_constraint_list
 
 (*******************************************************************)
 type symmetric_sites = Symmetries.symmetries option
@@ -182,10 +189,10 @@ type local_influence_map_blackboard = {
   blackboard_to_be_explored: bool array;
 }
 
-type ('static, 'dynamic) state = {
+type ('global_static, 'static, 'dynamic) state = {
   parameters: Remanent_parameters_sig.parameters;
   log_info: StoryProfiling.StoryStats.log_info;
-  handler: Cckappa_sig.kappa_handler option;
+  kappa_handler: Cckappa_sig.kappa_handler option;
   init: init;
   env: Model.t option option;
   contact_map_int: Contact_map.t option option;
@@ -209,7 +216,9 @@ type ('static, 'dynamic) state = {
     Public_data.scc Public_data.AccuracyMap.t Public_data.AccuracyMap.t;
   signature: Signature.s option;
   bdu_handler: Mvbdu_wrapper.Mvbdu.handler;
-  reachability_state: ('static, 'dynamic) reachability_result option;
+  reachability_state:
+    ('global_static, 'static, 'dynamic) reachability_result option;
+  is_reachability_result_available: bool;
   subviews_info: subviews_info option;
   dead_rules: dead_rules option;
   conditionally_dead_rules: rule_deadness_conditions option;
@@ -218,15 +227,23 @@ type ('static, 'dynamic) state = {
   ode_flow: Ode_fragmentation_type.ode_frag option;
   ctmc_flow: flow option;
   errors: Exception.exceptions_caught_and_uncaught;
-  internal_constraints_list: internal_constraints_list option;
-  constraints_list: constraints_list option;
+  internal_constraint_list: internal_constraint_list option;
+  constraint_list: constraint_list option;
   symmetric_sites: symmetric_sites Public_data.AccuracyMap.t;
   separating_transitions: separating_transitions option;
   transition_system_length: int list option;
+  global_static_information: 'global_static option;
+  patch: Cckappa_sig.compil option;
 }
 
+let get_global_static_information state = state.global_static_information
+
+let set_global_static_information global_static_information state =
+  let global_static_information = Some global_static_information in
+  { state with global_static_information }
+
 let get_data state =
-  ( state.handler,
+  ( state.kappa_handler,
     state.dead_rules,
     state.separating_transitions,
     state.transition_system_length )
@@ -248,7 +265,7 @@ let create_state ?errors ?env ?init_state ?reset parameters init =
   {
     parameters;
     log_info = StoryProfiling.StoryStats.init_log_info ();
-    handler = None;
+    kappa_handler = None;
     init;
     env;
     contact_map_int = None;
@@ -277,11 +294,14 @@ let create_state ?errors ?env ?init_state ?reset parameters init =
     dead_agents = None;
     conditionally_dead_agents = None;
     errors = error;
-    internal_constraints_list = None;
-    constraints_list = None;
+    internal_constraint_list = None;
+    constraint_list = None;
     symmetric_sites = Public_data.AccuracyMap.empty;
     separating_transitions = None;
     transition_system_length = None;
+    patch = None;
+    global_static_information = None;
+    is_reachability_result_available = false;
   }
 
 (**************)
@@ -324,7 +344,7 @@ let get_map empty add of_json label json =
 let get_contact_map_map state = state.contact_map
 let get_pos_of_rules_and_vars state = state.pos_of_rules_and_vars
 let get_influence_map_map state = state.influence_map
-let get_constraints_list state = state.constraints_list
+let get_constraint_list state = state.constraint_list
 
 let set_pos_of_rules_and_vars l state =
   { state with pos_of_rules_and_vars = Some l }
@@ -414,7 +434,7 @@ let add_conditionally_dead_rules_to_json state l =
     :: l
 
 let add_lemmas_to_json state l =
-  match get_constraints_list state with
+  match get_constraint_list state with
   | None -> l
   | Some constraints ->
     (Public_data.refinement_lemmas, lemmas_list_to_json constraints) :: l
@@ -455,7 +475,8 @@ let of_json = function
       with Not_found ->
         raise
           (Yojson.Basic.Util.Type_error
-             (JsonUtil.exn_msg_cant_import_from_json "no error handler", json))
+             ( JsonUtil.exn_msg_cant_import_from_json "no error kappa_handler",
+               json ))
     in
     let contact_maps =
       try
@@ -521,8 +542,11 @@ let set_compilation compilation state =
   { state with compilation = Some compilation }
 
 let get_compilation state = state.compilation
-let set_handler handler state = { state with handler = Some handler }
-let get_handler state = state.handler
+
+let set_handler kappa_handler state =
+  { state with kappa_handler = Some kappa_handler }
+
+let get_handler state = state.kappa_handler
 let set_c_compil c_compil state = { state with c_compil = Some c_compil }
 let get_c_compil state = state.c_compil
 
@@ -639,7 +663,11 @@ let get_scc_decomposition accuracy accuracy' state =
 let get_reachability_result state = state.reachability_state
 
 let set_reachability_result reachability_state state =
-  { state with reachability_state = Some reachability_state }
+  {
+    state with
+    reachability_state = Some reachability_state;
+    is_reachability_result_available = true;
+  }
 
 let get_dead_rules state = state.dead_rules
 
@@ -677,15 +705,13 @@ let get_internal_contact_map_map state = state.internal_contact_map
 let get_internal_influence_map_map state = state.internal_influence_map
 let get_log_info state = state.log_info
 let set_log_info log state = { state with log_info = log }
-let get_internal_constraints_list state = state.internal_constraints_list
+let get_internal_constraint_list state = state.internal_constraint_list
 
-let set_internal_constraints_list list state =
-  { state with internal_constraints_list = Some list }
+let set_internal_constraint_list list state =
+  { state with internal_constraint_list = Some list }
 
-let get_constraints_list state = state.constraints_list
-
-let set_constraints_list list state =
-  { state with constraints_list = Some list }
+let get_constraint_list state = state.constraint_list
+let set_constraint_list list state = { state with constraint_list = Some list }
 
 let get_symmetries accuracy state =
   Public_data.AccuracyMap.find_option accuracy state.symmetric_sites
@@ -703,3 +729,229 @@ let info_to_agent (agent_name, pos, agent_id) =
     Public_data.agent_ast = agent_name;
     Public_data.agent_position = pos;
   }
+
+let reset_reachability_memoized_values state =
+  {
+    state with
+    ctmc_flow = None;
+    internal_influence_map =
+      Public_data.AccuracyMap.remove Public_data.Full
+        (Public_data.AccuracyMap.remove Public_data.High
+           state.internal_influence_map);
+    influence_map = Public_data.AccuracyMap.empty;
+    bidirectional_influence_map = Public_data.AccuracyMap.empty;
+    local_influence_map_blackboard = None;
+    contact_map = Public_data.AccuracyMap.empty;
+    internal_contact_map = Public_data.AccuracyMap.empty;
+    internal_scc_decomposition = Public_data.AccuracyMap.empty;
+    scc_decomposition = Public_data.AccuracyMap.empty;
+    signature = None;
+    constraint_list = None;
+    is_reachability_result_available = false;
+  }
+
+let is_reachability_result_available state =
+  state.is_reachability_result_available
+
+let set_handler_opt h_opt state =
+  match h_opt with
+  | None -> state
+  | Some x -> set_handler x state
+
+let _gen_opt set get update f y =
+  match get y with
+  | None -> y
+  | Some x -> set (Some (update f x)) y
+
+let gen set get update f y =
+  match get y with
+  | None -> y
+  | Some x -> set (update f x) y
+
+let _gen_error set get update parameters error f y =
+  let error, x' = update parameters error f (get y) in
+  error, set x' y
+
+let gen_opt_opt_error set get update parameters error f y =
+  match get y with
+  | None -> error, y
+  | Some x ->
+    let error, x' = update parameters error f x in
+    error, set (Some x') y
+
+let gen_opt_error set get update parameters error f y =
+  match get y with
+  | None -> error, y
+  | Some x ->
+    let error, x' = update parameters error f x in
+    error, set x' y
+
+let rename_pos_in_init _f init = init
+let rename_pos_env _f env = env
+let rename_pos_in_bidirectional_influence_map _f map = map
+let rename_pos_in_local_influence_map_blackboard _f map = map
+
+let rename_pos_reachability_result_with_errors rename_global_static
+    rename_static rename_compil parameters errors rename result =
+  (Loc.rename_pos_pair_with_errors
+     (Loc.rename_pos_pair_with_errors rename_global_static rename_static)
+     rename_compil)
+    parameters errors rename result
+
+let rename_pos_constraint_list rename (list : constraint_list) =
+  Loc.rename_pos_list
+    (Loc.rename_pos_pair
+       (fun _ a -> a)
+       (Loc.rename_pos_list
+          (Public_data.rename_pos_lemma (Loc.rename_pos_list (fun _ a -> a)))))
+    rename list
+
+let rename_pos rename_global_static rename_static rename_dynamic rename state =
+  let parameters = get_parameters state in
+  let errors = get_errors state in
+  let errors, state =
+    gen_opt_opt_error set_handler_opt get_handler
+      Cckappa_sig.rename_pos_kappa_handler_with_errors parameters errors rename
+      state
+  in
+  let state =
+    gen set_init_state get_init_state rename_pos_in_init rename state
+  in
+  let state = gen set_env get_env rename_pos_env rename state in
+  let state =
+    gen set_contact_map_int get_contact_map_int Contact_map.rename_pos_in_cm_int
+      rename state
+  in
+  let state =
+    gen
+      (set_contact_map Public_data.High)
+      (get_contact_map Public_data.High)
+      User_graph.rename_pos rename state
+  in
+  let state =
+    gen
+      (set_contact_map Public_data.Medium)
+      (get_contact_map Public_data.Medium)
+      User_graph.rename_pos rename state
+  in
+  let state =
+    gen
+      (set_contact_map Public_data.Low)
+      (get_contact_map Public_data.Low)
+      User_graph.rename_pos rename state
+  in
+  let state =
+    gen set_compilation get_compilation rename_pos_parsing_compil rename state
+  in
+  let state =
+    gen set_refined_compil get_refined_compil
+      (Ast.rename_pos_compil Ckappa_sig.rename_pos_agent
+         Ckappa_sig.rename_pos_agent_sig Ckappa_sig.rename_pos_mixture
+         Ckappa_sig.rename_pos_mixture
+         (fun _ a -> a)
+         (Ckappa_sig.rename_pos_rule Ckappa_sig.rename_pos_mixture))
+      rename state
+  in
+  let errors, state =
+    gen_opt_error set_c_compil get_c_compil
+      Cckappa_sig.rename_pos_compil_with_errors parameters errors rename state
+  in
+  let state =
+    gen
+      (set_influence_map Public_data.High)
+      (get_influence_map Public_data.High)
+      Public_data.rename_pos_influence_map rename state
+  in
+  let state =
+    gen
+      (set_influence_map Public_data.Medium)
+      (get_influence_map Public_data.Medium)
+      Public_data.rename_pos_influence_map rename state
+  in
+  let state =
+    gen
+      (set_influence_map Public_data.Low)
+      (get_influence_map Public_data.Low)
+      Public_data.rename_pos_influence_map rename state
+  in
+  let state =
+    gen
+      (set_bidirectional_influence_map Public_data.High)
+      (get_bidirectional_influence_map Public_data.High)
+      rename_pos_in_bidirectional_influence_map rename state
+  in
+  let state =
+    gen
+      (set_bidirectional_influence_map Public_data.Medium)
+      (get_bidirectional_influence_map Public_data.Medium)
+      rename_pos_in_bidirectional_influence_map rename state
+  in
+  let state =
+    gen
+      (set_bidirectional_influence_map Public_data.Low)
+      (get_bidirectional_influence_map Public_data.Low)
+      rename_pos_in_bidirectional_influence_map rename state
+  in
+  let state =
+    gen set_local_influence_map_blackboard get_local_influence_map_blackboard
+      rename_pos_in_local_influence_map_blackboard rename state
+  in
+  let state =
+    gen
+      (set_contact_map Public_data.Low)
+      (get_contact_map Public_data.Low)
+      Public_data.rename_pos_contact_map rename state
+  in
+  let state =
+    gen
+      (set_contact_map Public_data.Medium)
+      (get_contact_map Public_data.Medium)
+      Public_data.rename_pos_contact_map rename state
+  in
+  let state =
+    gen
+      (set_contact_map Public_data.High)
+      (get_contact_map Public_data.High)
+      Public_data.rename_pos_contact_map rename state
+  in
+  let errors, state =
+    gen_opt_error set_reachability_result get_reachability_result
+      (rename_pos_reachability_result_with_errors rename_global_static
+         rename_static rename_dynamic)
+      parameters errors rename state
+  in
+  let state =
+    gen set_dead_rules get_dead_rules Public_data.rename_pos_dead_rules rename
+      state
+  in
+  let state =
+    gen set_conditionally_dead_rules get_conditionally_dead_rules
+      Public_data.rename_pos_rule_deadness_conditions rename state
+  in
+  let state =
+    gen set_dead_agents get_dead_agents Public_data.rename_pos_dead_agents
+      rename state
+  in
+  let state =
+    gen set_conditionally_dead_agents get_conditionally_dead_agents
+      Public_data.rename_pos_agent_deadness_conditions rename state
+  in
+  let state =
+    gen set_constraint_list get_constraint_list rename_pos_constraint_list
+      rename state
+  in
+  let state =
+    gen set_separating_transitions get_separating_transitions
+      Public_data.rename_pos_separating_transitions rename state
+  in
+  set_errors errors state
+
+let reset_patch s =
+  let patch = None in
+  { s with patch }
+
+let store_patch patch s =
+  let patch = Some patch in
+  { s with patch }
+
+let get_patch s = s.patch

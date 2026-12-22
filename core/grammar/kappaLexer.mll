@@ -125,6 +125,8 @@ rule token = parse
 	 | ',' {COMMA}
 	 | '(' {OP_PAR}
 	 | ')' {CL_PAR}
+	 | '[' { OP_BRA }
+  	 | ']' { CL_BRA }
 	 | '{' {OP_CUR}
 	 | '}' {CL_CUR}
 	 | '|' {PIPE}
@@ -147,6 +149,10 @@ rule token = parse
 		| "obs" -> OBS
 		| "def" -> CONFIG
 		| "token" -> TOKEN
+		| "guard_param" -> GUARD_PARAM
+		| "working_set" -> WORKING_SET
+		| "conflict" -> CONFLICT
+		| "sequential_bond" -> SEQUENTIAL_BOND
 		| _ as s ->
 		   raise (ExceptionDefn.Syntax_Error
 		   ("Instruction \""^s^"\" not recognized",
@@ -161,6 +167,7 @@ rule token = parse
 			       }
 	 | '?' {KAPPA_WLD}
 	 | '_' {KAPPA_SEMI}
+	 | "#[" {SHARP_OP_BRA}
 	 | blank  {token lexbuf}
 	 | eof {reach_eof lexbuf; EOF}
 	 | _ as c {
@@ -193,14 +200,17 @@ and inline_comment = parse
 		   | '/' '*' {inline_comment lexbuf; inline_comment lexbuf}
 		   | _ {inline_comment lexbuf}
 {
-  let compile logger compil file =
+
+  let compile logger ~all_rules_in_ws ~rules_in_ws compil file =
     let d = open_in file in
     let lexbuf = Lexing.from_channel d in
     let () = lexbuf.lex_curr_p <- {lexbuf.lex_curr_p with pos_fname = file} in
     let compil = { compil with Ast.filenames = file :: compil.Ast.filenames } in
     try
       let () = Format.fprintf logger "Parsing %s...@." file in
-      let out = KappaParser.start_rule token lexbuf compil in
+      let out = KappaParser.start_rule token lexbuf {compil with rules = []; init = []} in
+	  let out, _, _ = Cst.compute_ws_values ~all_rules_in_ws ~rules_in_ws out.Ast.rules out.Ast.init 
+	  	{out with rules = compil.Ast.rules; init = compil.Ast.init} in
       let () = Format.fprintf logger "done@." in
       let () = close_in d in out
     with ExceptionDefn.Syntax_Error (msg,pos) ->

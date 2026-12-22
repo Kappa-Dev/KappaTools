@@ -19,24 +19,26 @@ module type Type = sig
   type internal_scc_decomposition = Remanent_state.internal_scc_decomposition
   type contact_map = Public_data.contact_map
   type internal_influence_map = Remanent_state.internal_influence_map
-  type internal_constraints_list = Remanent_state.internal_constraints_list
+  type internal_constraint_list = Remanent_state.internal_constraint_list
   type bidirectional_influence_map
 
-  val empty_constraints_list : internal_constraints_list
+  val empty_constraint_list : internal_constraint_list
 
   type handler = Cckappa_sig.kappa_handler
+  type compilation = Ast.parsing_compil
   type c_compilation = Cckappa_sig.compil
   type reachability_analysis
   type ode_flow
   type ctmc_flow
 
-  val init : unit -> state
+  val init : ?files:string list -> unit -> state
   val set_errors : errors -> state -> state
   val set_parameters : parameters -> state -> state
   val get_parameters : state -> parameters
   val get_handler : state -> state * handler
   val get_errors : state -> errors
   val get_env : state -> state * Model.t option
+  val get_compilation : state -> state * compilation
   val get_c_compilation : state -> state * c_compilation
 
   val get_contact_map :
@@ -78,7 +80,7 @@ module type Type = sig
     state * internal_influence_map
 
   val get_reachability_analysis : state -> state * reachability_analysis
-  val get_constraints_list : state -> state * internal_constraints_list
+  val get_constraint_list : state -> state * internal_constraint_list
   val get_ctmc_flow : state -> state * ctmc_flow
   val get_ode_flow : state -> state * ode_flow
 
@@ -111,7 +113,7 @@ module type Type = sig
     state ->
     state
 
-  val output_constraints_list : ?logger:Loggers.t -> state -> state
+  val output_constraint_list : ?logger:Loggers.t -> state -> state
 
   val output_symmetries :
     ?logger:Loggers.t ->
@@ -119,12 +121,57 @@ module type Type = sig
     state ->
     state
 
+  val output_reachability_result : state -> state
+
   val get_data :
     state ->
     Cckappa_sig.kappa_handler option
     * Public_data.dead_rules option
     * Remanent_state.separating_transitions option
     * int list option
+
+  val enable_rule : string -> state -> state
+  val disable_rule : string -> state -> state
+  val enable_rule_index : int list -> state -> state
+  val disable_rule_index : int list -> state -> state
+
+  val summarize_from_ast :
+    state ->
+    state
+    * ( Ast.rule Ast.compil_rule,
+        (Ast.mixture, Ast.mixture, string) Ast.init_statement,
+        Ast.agent_sig )
+      Diff.summary
+
+  (*val summarize_from_ckappa: state -> state *
+    (Ckappa_sig.enriched_rule, Ckappa_sig.enriched_init) Diff.summary *)
+
+  (*val summarize_from_cckappa: state -> state * (Cckappa_sig.enriched_rule, Cckappa_sig.enriched_init)  Diff.summary *)
+
+  val dump_summary : ('a, 'b, 'c) Diff.summary -> state -> state
+  val rename_pos : state Loc.rename_pos
+  val add_rule : Ast.rule Ast.compil_rule -> state -> state
+
+  val add_init :
+    (Ast.mixture, Ast.mixture, string) Ast.init_statement -> state -> state
+
+  val patch :
+    ?do_not_restart_fixpoint_computation:bool ->
+    ?debug:bool ->
+    ?do_we_show_title:bool ->
+    patch_file_name:string ->
+    old_file_name:string ->
+    summary:
+      ( Ast.rule Ast.compil_rule,
+        (Ast.mixture, Ast.mixture, string) Ast.init_statement,
+        Ast.agent_sig )
+      Diff.summary ->
+    state ->
+    ( Ast.rule Ast.compil_rule,
+      (Ast.mixture, Ast.mixture, string) Ast.init_statement,
+      Ast.agent_sig )
+    Diff.summary
+    * state
 end
 
 module Export : functor (Reachability : Analyzer.Analyzer) -> Type

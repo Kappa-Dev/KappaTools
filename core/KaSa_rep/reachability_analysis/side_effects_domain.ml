@@ -20,6 +20,8 @@ module Domain = struct
   (* the type of the struct that contains all static information as in the
      previous version of the analysis *)
 
+  let domain_name = "side_effects"
+
   type static_information = {
     global_static_information: Analyzer_headers.global_static_information;
     domain_static_information: unit; (* no domain-specific static information *)
@@ -95,7 +97,8 @@ module Domain = struct
   (**************************************************************************)
   (** [get_scan_rule_set static] *)
 
-  let initialize static dynamic error =
+  let initialize ?patch ~modified_agents static dynamic error =
+    let _ = patch in
     let init_global_static_information =
       { global_static_information = static; domain_static_information = () }
     in
@@ -134,12 +137,20 @@ module Domain = struct
     let init_global_dynamic_information =
       { global = dynamic; local = init_dead_rule_array }
     in
-    error, init_global_static_information, init_global_dynamic_information, []
+    ( error,
+      init_global_static_information,
+      init_global_dynamic_information,
+      modified_agents,
+      [] )
 
-  let complete_wake_up_relation _static error wake_up = error, wake_up
+  let complete_wake_up_relation ?patch _static error wake_up =
+    let _ = patch in
+    error, wake_up
 
-  let add_initial_state _static dynamic error _species =
+  let add_initial_state ~new_init ?patch ?modified_agents _static dynamic error
+      _species =
     let event_list = [] in
+    let _ = modified_agents, new_init, patch in
     error, dynamic, event_list
 
   let is_enabled _static dynamic error _rule_id precondition =
@@ -172,9 +183,14 @@ module Domain = struct
             Ckappa_sig.empty_side_effects
         | error, Some side_effects -> error, side_effects
       in
+      let target =
+        let a, b, (c, _) = target in
+        a, b, c
+      in
       let error, seen =
         Ckappa_sig.AgentSiteState_map_and_set.Set.add_when_not_in parameter
-          error target side_effects_r_id.Ckappa_sig.seen
+          error target
+          side_effects_r_id.Ckappa_sig.seen (* TO DO HANDLE THE GUARD *)
       in
       if seen == side_effects_r_id.Ckappa_sig.seen then
         error, dynamic, (precondition, [])
@@ -214,4 +230,7 @@ module Domain = struct
     with
     | error, None -> Exception.warn parameters error __POS__ Exit None
     | error, Some b -> error, Some b
+
+  let enable_or_disable_rule static dynamic error _ = error, dynamic, static
+  let map_mvbdu _f errors static dynamic = errors, (static, dynamic)
 end

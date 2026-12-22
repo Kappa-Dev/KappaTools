@@ -16,6 +16,8 @@
 let local_trace = false
 
 module Domain = struct
+  let domain_name = "dynamic_cm"
+
   type static_information = {
     global_static_information: Analyzer_headers.global_static_information;
     bonds_to_rules:
@@ -101,37 +103,53 @@ module Domain = struct
     in
     add_oriented_relation parameter error r_id site2 site1 map
 
-  let initialize static dynamic error =
-    let init_local =
-      {
-        contact_map_dynamic =
-          Ckappa_sig.PairAgentSiteState_map_and_set.Set.empty;
-        bonds_per_site = Ckappa_sig.AgentSite_map_and_set.Map.empty;
-      }
-    in
-    let init_global_dynamic_information =
-      { local = init_local; global = dynamic }
-    in
-    let parameter = Analyzer_headers.get_parameter static in
+  let initialize ?patch ~modified_agents static dynamic error =
+    let parameters = Analyzer_headers.get_parameter static in
     let bonds_lhs = Analyzer_headers.get_bonds_lhs static in
-    let bonds_to_rules = Ckappa_sig.PairAgentSiteState_map_and_set.Map.empty in
+    let local, bonds_to_rules, start =
+      match patch with
+      | Some (static, local, new_elts) ->
+        local, static.bonds_to_rules, new_elts.Diff.next_rule
+      | None ->
+        let init_local =
+          {
+            contact_map_dynamic =
+              Ckappa_sig.PairAgentSiteState_map_and_set.Set.empty;
+            bonds_per_site = Ckappa_sig.AgentSite_map_and_set.Map.empty;
+          }
+        in
+        let bonds_to_rules =
+          Ckappa_sig.PairAgentSiteState_map_and_set.Map.empty
+        in
+        init_local, bonds_to_rules, Ckappa_sig.rule_id_of_int 0
+    in
+    let init_global_dynamic_information = { local; global = dynamic } in
     let p (_, a, b, c) = a, b, c in
     let error, bonds_to_rules =
       Ckappa_sig.Rule_map_and_set.Map.fold
         (fun r_id set (error, bonds_to_rules) ->
-          Ckappa_sig.PairAgentsSiteState_map_and_set.Set.fold
-            (fun (site1, site2) (error, bonds_to_rules) ->
-              add_relation parameter error r_id (p site1) (p site2)
-                bonds_to_rules)
-            set (error, bonds_to_rules))
+          if Ckappa_sig.compare_rule_id r_id start < 0 then
+            error, bonds_to_rules
+          else
+            Ckappa_sig.PairAgentsSiteState_map_and_set.Set.fold
+              (fun (site1, site2) (error, bonds_to_rules) ->
+                add_relation parameters error r_id (p site1) (p site2)
+                  bonds_to_rules)
+              set (error, bonds_to_rules))
         bonds_lhs (error, bonds_to_rules)
     in
     let init_global_static_information =
       { global_static_information = static; bonds_to_rules }
     in
-    error, init_global_static_information, init_global_dynamic_information, []
+    ( error,
+      init_global_static_information,
+      init_global_dynamic_information,
+      modified_agents,
+      [] )
 
-  let complete_wake_up_relation _static error wake_up = error, wake_up
+  let complete_wake_up_relation ?patch _static error wake_up =
+    let _ = patch in
+    error, wake_up
 
   (**************************************************************************)
 
@@ -315,19 +333,25 @@ module Domain = struct
         error, Communication.See_a_new_bond pair :: event_list)
       map_diff (error, event_list)
 
-  let add_initial_state static dynamic error species =
-    let parameter = get_parameter static in
-    let set_before = get_contact_map_dynamic dynamic in
-    (*------------------------------------------------------*)
-    let error, dynamic = collect_bonds_initial static dynamic error species in
-    let set_after = get_contact_map_dynamic dynamic in
-    (*------------------------------------------------------*)
-    let error, set_diff =
-      Ckappa_sig.PairAgentSiteState_map_and_set.Set.diff parameter error
-        set_after set_before
-    in
-    let error, event_list = collect_events static error set_diff [] in
-    error, dynamic, event_list
+  let add_initial_state ~new_init ?patch ?modified_agents static dynamic error
+      species =
+    if not new_init then
+      error, dynamic, []
+    else (
+      let parameter = get_parameter static in
+      let _ = modified_agents, new_init, patch in
+      let set_before = get_contact_map_dynamic dynamic in
+      (*------------------------------------------------------*)
+      let error, dynamic = collect_bonds_initial static dynamic error species in
+      let set_after = get_contact_map_dynamic dynamic in
+      (*------------------------------------------------------*)
+      let error, set_diff =
+        Ckappa_sig.PairAgentSiteState_map_and_set.Set.diff parameter error
+          set_after set_before
+      in
+      let error, event_list = collect_events static error set_diff [] in
+      error, dynamic, event_list
+    )
 
   (**************************************************************************)
 
@@ -496,4 +520,6 @@ module Domain = struct
 
   let get_dead_rules _static _dynamic = Analyzer_headers.dummy_dead_rules
   let get_side_effects _static _dynamic = Analyzer_headers.dummy_side_effects
+  let enable_or_disable_rule static dynamic error _ = error, dynamic, static
+  let map_mvbdu _f errors static dynamic = errors, (static, dynamic)
 end

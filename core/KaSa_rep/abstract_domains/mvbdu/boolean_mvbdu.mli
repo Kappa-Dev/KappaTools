@@ -9,6 +9,8 @@ val test_workbench : bool
 
     module Mvbdu_Skeleton: Sig_Mvbdu_Skeleton*)
 
+val boolean_setting : bool * (int -> bool) * bool
+
 module D_mvbdu_skeleton :
   Dictionary.Dictionary
     with type key = int
@@ -52,10 +54,12 @@ type memo_tables = {
   boolean_mvbdu_snd: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_nsnd: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_clean_head: bool Mvbdu_sig.mvbdu Hash_1.t;
+  boolean_mvbdu_keep_false_and_remove: bool Mvbdu_sig.mvbdu Hash_1.t;
   boolean_mvbdu_height: int Hash_1.t;
   boolean_mvbdu_width: int Hash_1.t;
   boolean_mvbdu_keep_head_only: bool Mvbdu_sig.mvbdu Hash_1.t;
   boolean_mvbdu_keep_head_only_with_threshold: bool Mvbdu_sig.mvbdu Hash_2.t;
+  boolean_mvbdu_definitely_remove: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_redefine: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_redefine_range: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_monotonicaly_rename: bool Mvbdu_sig.mvbdu Hash_2.t;
@@ -309,6 +313,16 @@ val memo_keep_head_only_with_threshold :
     'b,
     bool Mvbdu_sig.mvbdu )
   Memo_sig.unary_with_threshold_memoized_fun
+
+val definitely_remove :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  Remanent_parameters_sig.parameters ->
+  handler ->
+  bool Mvbdu_sig.mvbdu ->
+  'b List_sig.list ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * (handler * bool Mvbdu_sig.mvbdu option)
 
 val redefine :
   Remanent_parameters_sig.parameters ->
@@ -681,6 +695,14 @@ val clean_head :
   Exception_without_parameter.exceptions_caught_and_uncaught
   * (handler * bool Mvbdu_sig.mvbdu option)
 
+val keep_false_and_remove :
+  Remanent_parameters_sig.parameters ->
+  Exception_without_parameter.exceptions_caught_and_uncaught ->
+  handler ->
+  bool Mvbdu_sig.mvbdu ->
+  Exception_without_parameter.exceptions_caught_and_uncaught
+  * (handler * bool Mvbdu_sig.mvbdu option)
+
 val width :
   Remanent_parameters_sig.parameters ->
   Exception_without_parameter.exceptions_caught_and_uncaught ->
@@ -728,3 +750,5 @@ val print_boolean_mvbdu :
   Exception_without_parameter.exceptions_caught_and_uncaught ->
   bool Mvbdu_sig.mvbdu ->
   Exception_without_parameter.exceptions_caught_and_uncaught
+
+val hack_to_separate_sites_id_from_guard_id : int

@@ -13,7 +13,7 @@ type _ handle =
   | Strings : string list handle
   | Catalog : Kfiles.catalog_item list handle
   | Info : (string * int) handle
-  (*  | Ast : Ast.parsing_compil handle*)
+  | Ast : Ast.parsing_compil handle
   | JSON : Yojson.Basic.t handle
   | Influence_map
       : (Public_data.accuracy_level
@@ -33,9 +33,11 @@ type _ handle =
         * (Public_data.rule, Public_data.var) Public_data.influence_node list)
         handle
   | Rules_kasa : Public_data.rule list handle
-  | Agents_kasa : Public_data.dead_agents handle
+  | Ws_elements_kasa : Public_data.working_set_elements handle
+  | Agents_kasa : (int, int) Public_data.dead_agents handle
   | Rules_kasa_with_conditions : Public_data.rule_deadness_conditions handle
-  | Agents_kasa_with_conditions : Public_data.agent_deadness_conditions handle
+  | Agents_kasa_with_conditions
+      : (int, int) Public_data.agent_deadness_conditions handle
   | Transitions_kasa : (Public_data.rule * (string * string) list) list handle
   | Constraints_kasa
       : (string * Public_data.agent list Public_data.lemma list) list handle
@@ -93,9 +95,8 @@ let receive mailbox x =
                   (JsonUtil.read_compact_pair Yojson.Basic.read_string
                      Yojson.Basic.read_int)
                   p lb)
-             (* | B (Ast, thread) ->
-                Lwt.wakeup thread
-                        (read_result Ast.read_parsing_compil p lb)*)
+           | B (Ast, thread) ->
+             Lwt.wakeup thread (read_result Ast.read_parsing_compil p lb)
            | B (JSON, thread) ->
              Lwt.wakeup thread (read_result Yojson.Basic.read_json p lb)
            | B (Influence_map, thread) ->
@@ -124,10 +125,17 @@ let receive mailbox x =
              let json = read_result Yojson.Basic.read_json p lb in
              Lwt.wakeup thread
                (Result_util.map Public_data.dead_rules_of_json json)
+           | B (Ws_elements_kasa, thread) ->
+             let json = read_result Yojson.Basic.read_json p lb in
+             Lwt.wakeup thread
+               (Result_util.map Public_data.working_set_elements_of_json json)
            | B (Agents_kasa_with_conditions, thread) ->
              let json = read_result Yojson.Basic.read_json p lb in
              Lwt.wakeup thread
-               (Result_util.map Public_data.conditionally_dead_agents_of_json
+               (Result_util.map
+                  (Public_data.conditionally_dead_agents_of_json
+                     (fun a -> JsonUtil.to_int a)
+                     (fun a -> JsonUtil.to_int a))
                   json)
            | B (Rules_kasa_with_conditions, thread) ->
              let json = read_result Yojson.Basic.read_json p lb in
@@ -137,7 +145,11 @@ let receive mailbox x =
            | B (Agents_kasa, thread) ->
              let json = read_result Yojson.Basic.read_json p lb in
              Lwt.wakeup thread
-               (Result_util.map Public_data.json_to_dead_agents json)
+               (Result_util.map
+                  (Public_data.json_to_dead_agents
+                     (fun a -> JsonUtil.to_int a)
+                     (fun a -> JsonUtil.to_int a))
+                  json)
            | B (Transitions_kasa, thread) ->
              let json = read_result Yojson.Basic.read_json p lb in
              Lwt.wakeup thread
@@ -223,6 +235,15 @@ class virtual new_client ~is_running ~post mailbox =
               (fun b -> Yojson.Basic.write_string b file_content);
             ])
 
+    method file_update_ws file_id =
+      self#message Nothing (fun b ->
+          JsonUtil.write_sequence b
+            [
+              (fun b -> Yojson.Basic.write_string b "FileUpdateWS");
+              (fun b ->
+                JsonUtil.write_option Yojson.Basic.write_string b file_id);
+            ])
+
     method file_move file_position file_id =
       self#message Nothing (fun b ->
           JsonUtil.write_sequence b
@@ -255,10 +276,12 @@ class virtual new_client ~is_running ~post mailbox =
           JsonUtil.write_sequence b
             [ (fun b -> Yojson.Basic.write_string b "FileCatalog") ])
 
-    method secret_project_parse : Ast.parsing_compil Api.lwt_result =
-      Lwt.return
-        (Api_common.err_result_of_string
-           "low level project_parse mustn't be used")
+    method secret_project_parse
+        : bool -> (Ast.parsing_compil * string option) Api.lwt_result =
+      fun _ ->
+        Lwt.return
+          (Api_common.err_result_of_string
+             "low level project_parse mustn't be used")
 
     method secret_get_pos_of_rules_and_vars
         : Public_data.pos_of_rules_and_vars Api.lwt_result =
@@ -275,6 +298,14 @@ class virtual new_client ~is_running ~post mailbox =
               (fun b -> Ast.write_parsing_compil b ast);
             ])
 
+    method project_overwrite_ast ast =
+      self#message Nothing (fun b ->
+          JsonUtil.write_sequence b
+            [
+              (fun b -> Yojson.Basic.write_string b "ProjectOverwriteAst");
+              (fun b -> Ast.write_parsing_compil b ast);
+            ])
+
     (* KaSa *)
     method init_static_analyser_raw compil =
       self#message Nothing (fun b ->
@@ -287,6 +318,15 @@ class virtual new_client ~is_running ~post mailbox =
     method init_static_analyser compil =
       self#init_static_analyser_raw
         (Yojson.Basic.to_string (Ast.compil_to_json compil))
+
+    method patch_static_analyser file_name compil =
+      self#message Ast (fun b ->
+          JsonUtil.write_sequence b
+            [
+              (fun b -> Yojson.Basic.write_string b "PATCH");
+              (fun b -> Yojson.Basic.write_string b file_name);
+              (fun b -> Ast.write_parsing_compil b compil);
+            ])
 
     method get_contact_map accuracy =
       self#message JSON (fun b ->
@@ -425,6 +465,20 @@ class virtual new_client ~is_running ~post mailbox =
                   (JsonUtil.of_option Public_data.accuracy_to_json accuracy_scc));
             ])
 
+    method get_working_set_elements =
+      self#message Ws_elements_kasa (fun b ->
+          JsonUtil.write_sequence b
+            [ (fun b -> Yojson.Basic.write_string b "WORKING_SET_ELEMENTS") ])
+
+    method enable_or_disable_rule rule_id enable =
+      self#message Nothing (fun b ->
+          JsonUtil.write_sequence b
+            [
+              (fun b -> Yojson.Basic.write_string b "RULE_ENABLE_OR_DISABLE");
+              (fun b -> Yojson.Basic.write_int b rule_id);
+              (fun b -> Yojson.Basic.write_bool b enable);
+            ])
+
     (* KaSim *)
     method secret_simulation_load (_ : Pattern.sharing_level)
         (_ : Ast.parsing_compil) (_ : (string * Nbr.t) list)
@@ -433,7 +487,7 @@ class virtual new_client ~is_running ~post mailbox =
         (Api_common.err_result_of_string
            "low level simulation_load mustn't be used")
 
-    method project_parse ~patternSharing overwrites =
+    method project_parse ~patternSharing overwrites force =
       self#message Nothing (fun b ->
           JsonUtil.write_sequence b
             [
@@ -444,6 +498,7 @@ class virtual new_client ~is_running ~post mailbox =
                   (JsonUtil.write_compact_pair Yojson.Basic.write_string
                      Nbr.write_t)
                   b overwrites);
+              (fun b -> Yojson.Basic.write_bool b force);
             ])
 
     method simulation_continue pause =

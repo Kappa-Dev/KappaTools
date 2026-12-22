@@ -100,10 +100,12 @@ type memo_tables = {
   boolean_mvbdu_snd: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_nsnd: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_clean_head: bool Mvbdu_sig.mvbdu Hash_1.t;
+  boolean_mvbdu_keep_false_and_remove: bool Mvbdu_sig.mvbdu Hash_1.t;
   boolean_mvbdu_height: int Hash_1.t;
   boolean_mvbdu_width: int Hash_1.t;
   boolean_mvbdu_keep_head_only: bool Mvbdu_sig.mvbdu Hash_1.t;
   boolean_mvbdu_keep_head_only_with_threshold: bool Mvbdu_sig.mvbdu Hash_2.t;
+  boolean_mvbdu_definitely_remove: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_redefine: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_redefine_range: bool Mvbdu_sig.mvbdu Hash_2.t;
   boolean_mvbdu_monotonicaly_rename: bool Mvbdu_sig.mvbdu Hash_2.t;
@@ -177,6 +179,7 @@ let split_memo error handler =
       "not:", x.boolean_mvbdu_not;
       "clean_head:", x.boolean_mvbdu_clean_head;
       "keep_head_only:", x.boolean_mvbdu_keep_head_only;
+      "keep_false_and_remove", x.boolean_mvbdu_keep_false_and_remove;
     ],
     [
       (* _ -> _ -> mvbdu *)
@@ -318,6 +321,7 @@ let init_data parameters error =
   let error, id = Hash_1.create parameters error 0 in
   let error, not = Hash_1.create parameters error 0 in
   let error, mvbdu_clean_head = Hash_1.create parameters error 0 in
+  let error, mvbdu_kaeep_false_and_remove = Hash_1.create parameters error 0 in
   let error, mvbdu_keep_head_only = Hash_1.create parameters error 0 in
   let error, mvbdu_keep_head_only_with_threshold =
     Hash_2.create parameters error (0, 0)
@@ -338,6 +342,7 @@ let init_data parameters error =
   let error, mvbdu_is_implied = Hash_2.create parameters error (0, 0) in
   let error, mvbdu_nimply = Hash_2.create parameters error (0, 0) in
   let error, mvbdu_nis_implied = Hash_2.create parameters error (0, 0) in
+  let error, mvbdu_definitely_remove = Hash_2.create parameters error (0, 0) in
   let error, mvbdu_redefine = Hash_2.create parameters error (0, 0) in
   let error, mvbdu_redefine_range = Hash_2.create parameters error (0, 0) in
   let error, mvbdu_project_keep_only = Hash_2.create parameters error (0, 0) in
@@ -373,6 +378,7 @@ let init_data parameters error =
   ( error,
     {
       boolean_mvbdu_clean_head = mvbdu_clean_head;
+      boolean_mvbdu_keep_false_and_remove = mvbdu_kaeep_false_and_remove;
       boolean_mvbdu_keep_head_only = mvbdu_keep_head_only;
       boolean_mvbdu_keep_head_only_with_threshold =
         mvbdu_keep_head_only_with_threshold;
@@ -394,6 +400,7 @@ let init_data parameters error =
       boolean_mvbdu_imply = mvbdu_imply;
       boolean_mvbdu_nis_implied = mvbdu_nis_implied;
       boolean_mvbdu_nimply = mvbdu_nimply;
+      boolean_mvbdu_definitely_remove = mvbdu_definitely_remove;
       boolean_mvbdu_redefine = mvbdu_redefine;
       boolean_mvbdu_redefine_range = mvbdu_redefine_range;
       boolean_mvbdu_monotonicaly_rename = mvbdu_rename;
@@ -434,6 +441,11 @@ let init_remanent parameters error =
       Memo_sig.print_cell;
       Memo_sig.print_mvbdu;
     } )
+
+let hack_to_separate_sites_id_from_guard_id = 100000
+let boolean_predicate i = i >= hack_to_separate_sites_id_from_guard_id
+let leave = false
+let boolean_setting = leave, boolean_predicate, true
 
 let mvbdu_allocate parameters error b c d e
     (old_handler :
@@ -514,7 +526,9 @@ let memo_not =
       { h with Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_not = x } })
 
 let boolean_mvbdu_not parameters =
-  Mvbdu_algebra.generic_unary (mvbdu_allocate parameters) memo_not
+  Mvbdu_algebra.generic_unary ~boolean_setting
+    (mvbdu_allocate parameters)
+    memo_not
 
 let memo_constant_true =
   Mvbdu_algebra.not_recursive_not_memoize_unary
@@ -535,21 +549,25 @@ let memo_constant_false =
     mvbdu_allocate
 
 let boolean_mvbdu_true parameters handler =
-  Mvbdu_algebra.generic_zeroary (mvbdu_allocate parameters) handler
-    (fun error -> error, Mvbdu_sig.Leaf true)
+  Mvbdu_algebra.generic_zeroary ~boolean_setting (mvbdu_allocate parameters)
+    handler (fun error -> error, Mvbdu_sig.Leaf true)
 
 let boolean_mvbdu_false parameters handler =
-  Mvbdu_algebra.generic_zeroary (mvbdu_allocate parameters) handler
-    (fun error -> error, Mvbdu_sig.Leaf false)
+  Mvbdu_algebra.generic_zeroary ~boolean_setting (mvbdu_allocate parameters)
+    handler (fun error -> error, Mvbdu_sig.Leaf false)
 
 let boolean_mvbdu_constant_true parameters =
-  Mvbdu_algebra.generic_unary (mvbdu_allocate parameters) memo_constant_true
+  Mvbdu_algebra.generic_unary ~boolean_setting
+    (mvbdu_allocate parameters)
+    memo_constant_true
 
 let boolean_mvbdu_constant_false parameters =
-  Mvbdu_algebra.generic_unary (mvbdu_allocate parameters) memo_constant_false
+  Mvbdu_algebra.generic_unary ~boolean_setting
+    (mvbdu_allocate parameters)
+    memo_constant_false
 
 let boolean_mvbdu_and parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -584,10 +602,12 @@ let memo_or =
       { h with Memo_sig.data = { h.Memo_sig.data with boolean_mvbdu_or = x } })
 
 let boolean_mvbdu_or parameters =
-  Mvbdu_algebra.generic_binary (mvbdu_allocate parameters) memo_or
+  Mvbdu_algebra.generic_binary ~boolean_setting
+    (mvbdu_allocate parameters)
+    memo_or
 
 let boolean_mvbdu_xor parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -607,7 +627,7 @@ let boolean_mvbdu_xor parameters =
          }))
 
 let boolean_mvbdu_nand parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -627,7 +647,7 @@ let boolean_mvbdu_nand parameters =
          }))
 
 let boolean_mvbdu_equiv parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -647,7 +667,7 @@ let boolean_mvbdu_equiv parameters =
          }))
 
 let boolean_mvbdu_nor parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -667,7 +687,7 @@ let boolean_mvbdu_nor parameters =
          }))
 
 let boolean_mvbdu_imply parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -694,7 +714,7 @@ let boolean_mvbdu_imply parameters =
          }))
 
 let boolean_mvbdu_is_implied parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -721,7 +741,7 @@ let boolean_mvbdu_is_implied parameters =
          }))
 
 let boolean_mvbdu_nimply parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -748,7 +768,7 @@ let boolean_mvbdu_nimply parameters =
          }))
 
 let boolean_mvbdu_nis_implied parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -776,7 +796,7 @@ let boolean_mvbdu_nis_implied parameters =
          }))
 
 let boolean_constant_bi_true parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (Mvbdu_algebra.not_recursive_binary
        (fun error _ _ -> error, Mvbdu_sig.Leaf true, None)
@@ -788,7 +808,7 @@ let boolean_constant_bi_true parameters =
        (mvbdu_allocate parameters))
 
 let boolean_constant_bi_false parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (Mvbdu_algebra.not_recursive_binary
        (fun error _ _ -> error, Mvbdu_sig.Leaf false, None)
@@ -800,7 +820,7 @@ let boolean_constant_bi_false parameters =
        (mvbdu_allocate parameters))
 
 let boolean_mvbdu_fst parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (Mvbdu_algebra.not_recursive_binary
        (fun error x _ -> error, x.Mvbdu_sig.value, Some x)
@@ -812,7 +832,7 @@ let boolean_mvbdu_fst parameters =
        (mvbdu_allocate parameters))
 
 let boolean_mvbdu_snd parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (Mvbdu_algebra.not_recursive_binary
        (fun error x y -> error, x.Mvbdu_sig.value, Some y)
@@ -824,7 +844,7 @@ let boolean_mvbdu_snd parameters =
        (mvbdu_allocate parameters))
 
 let boolean_mvbdu_nfst parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -845,7 +865,7 @@ let boolean_mvbdu_nfst parameters =
          }))
 
 let boolean_mvbdu_nsnd parameters =
-  Mvbdu_algebra.generic_binary
+  Mvbdu_algebra.generic_binary ~boolean_setting
     (mvbdu_allocate parameters)
     (build_memoize_binary
        (fun _parameters error ->
@@ -936,6 +956,46 @@ let memo_clean_head =
     (fun parameters error _h mvbdu ->
       Hash_1.set parameters error (Mvbdu_core.id_of_mvbdu mvbdu))
 
+let memo_keep_false_and_remove =
+  Mvbdu_algebra.memoize_no_fun
+    (fun x -> x.Memo_sig.data.boolean_mvbdu_keep_false_and_remove)
+    (fun x h ->
+      {
+        h with
+        Memo_sig.data =
+          { h.Memo_sig.data with boolean_mvbdu_keep_false_and_remove = x };
+      })
+    (fun parameters error handler mvbdu d ->
+      let a, b =
+        Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+      in
+      a, (handler, b))
+    (fun parameters error _h mvbdu ->
+      Hash_1.set parameters error (Mvbdu_core.id_of_mvbdu mvbdu))
+
+let keep_false_and_remove parameters error handler =
+  Mvbdu_algebra.keep_false_and_remove
+    (mvbdu_allocate parameters)
+    memo_keep_false_and_remove boolean_mvbdu_false handler error parameters
+
+let memo_keep_false_and_remove =
+  Mvbdu_algebra.memoize_no_fun
+    (fun x -> x.Memo_sig.data.boolean_mvbdu_keep_false_and_remove)
+    (fun x h ->
+      {
+        h with
+        Memo_sig.data =
+          { h.Memo_sig.data with boolean_mvbdu_keep_false_and_remove = x };
+      })
+    (fun parameters error handler mvbdu d ->
+      match
+        Hash_1.unsafe_get parameters error (Mvbdu_core.id_of_mvbdu mvbdu) d
+      with
+      | error, None -> keep_false_and_remove parameters error handler mvbdu
+      | error, Some x -> error, (handler, Some x))
+    (fun parameters error _h mvbdu ->
+      Hash_1.set parameters error (Mvbdu_core.id_of_mvbdu mvbdu))
+
 let memo_keep_head_only =
   Mvbdu_algebra.memoize_no_fun
     (fun x -> x.Memo_sig.data.boolean_mvbdu_keep_head_only)
@@ -954,7 +1014,7 @@ let memo_keep_head_only =
       Hash_1.set parameters error (Mvbdu_core.id_of_mvbdu mvbdu))
 
 let keep_head_only parameters error handler =
-  Mvbdu_algebra.keep_head_only
+  Mvbdu_algebra.keep_head_only ~boolean_setting
     (mvbdu_allocate parameters)
     memo_keep_head_only boolean_mvbdu_true handler error parameters
 
@@ -997,7 +1057,7 @@ let memo_keep_head_only_with_threshold =
       Hash_2.set parameters error (int, Mvbdu_core.id_of_mvbdu mvbdu'))
 
 let keep_head_only_with_threshold parameters error handler ~threshold mvbdu =
-  Mvbdu_algebra.keep_head_only_with_threshold
+  Mvbdu_algebra.keep_head_only_with_threshold ~boolean_setting
     (mvbdu_allocate parameters)
     memo_keep_head_only_with_threshold boolean_mvbdu_or handler error parameters
     (threshold, mvbdu)
@@ -1115,6 +1175,7 @@ let reset_handler error =
     Memo_sig.empty_variables_list = error, memo_identity;
     Memo_sig.leaf = (fun bool -> error, fun error -> error, Mvbdu_sig.Leaf bool);
     Memo_sig.clean_head = error, memo_clean_head;
+    Memo_sig.keep_false_and_remove = error, memo_keep_false_and_remove;
     Memo_sig.height = error, memo_height;
     Memo_sig.width = error, memo_width;
     Memo_sig.build_false =
@@ -1218,7 +1279,8 @@ let gen_bin_mvbdu_list_with_threshold
     ~threshold mvbdu_input list_input
 
 let redefine parameters error handler mvbdu_input list_input =
-  gen_bin_mvbdu_list Mvbdu_algebra.redefine
+  gen_bin_mvbdu_list
+    (Mvbdu_algebra.redefine ~boolean_setting)
     (fun x -> x.Memo_sig.data.boolean_mvbdu_redefine)
     (fun x h ->
       {
@@ -1228,7 +1290,8 @@ let redefine parameters error handler mvbdu_input list_input =
     parameters error handler mvbdu_input list_input
 
 let redefine_range parameters error handler mvbdu_input list_input =
-  gen_bin_mvbdu_list Mvbdu_algebra.redefine_range
+  gen_bin_mvbdu_list
+    (Mvbdu_algebra.redefine_range ~boolean_setting)
     (fun x -> x.Memo_sig.data.boolean_mvbdu_redefine_range)
     (fun x h ->
       {
@@ -1239,7 +1302,8 @@ let redefine_range parameters error handler mvbdu_input list_input =
     parameters error handler mvbdu_input list_input
 
 let monotonicaly_rename parameters error handler mvbdu_input list_input =
-  gen_bin_mvbdu_list Mvbdu_algebra.monotonicaly_rename
+  gen_bin_mvbdu_list
+    (Mvbdu_algebra.monotonicaly_rename ~boolean_setting)
     (fun x -> x.Memo_sig.data.boolean_mvbdu_monotonicaly_rename)
     (fun x h ->
       {
@@ -1251,7 +1315,8 @@ let monotonicaly_rename parameters error handler mvbdu_input list_input =
 
 let project_keep_only parameters error handler mvbdu_input list_input =
   gen_bin_mvbdu_list
-    (fun a b -> Mvbdu_algebra.project_keep_only a b boolean_mvbdu_true)
+    (fun a b ->
+      Mvbdu_algebra.project_keep_only ~boolean_setting a b boolean_mvbdu_true)
     (fun x -> x.Memo_sig.data.boolean_mvbdu_project_keep_only)
     (fun x h ->
       {
@@ -1311,7 +1376,8 @@ let project_keep_only_with_threshold parameters error handler ~threshold
              'm,
              'n )
            Memo_sig.memoized_fun) ->
-      Mvbdu_algebra.project_keep_only_with_threshold a b boolean_mvbdu_true)
+      Mvbdu_algebra.project_keep_only_with_threshold ~boolean_setting a b
+        boolean_mvbdu_true)
     (fun x -> x.Memo_sig.data.boolean_mvbdu_project_keep_only_with_threshold)
     (fun x h ->
       {
@@ -1325,13 +1391,26 @@ let project_keep_only_with_threshold parameters error handler ~threshold
     parameters error handler ~threshold mvbdu_input list_input
 
 let project_abstract_away parameters error handler mvbdu_input list_input =
-  gen_bin_mvbdu_list Mvbdu_algebra.project_abstract_away
+  gen_bin_mvbdu_list
+    (Mvbdu_algebra.project_abstract_away ~boolean_setting)
     (fun x -> x.Memo_sig.data.boolean_mvbdu_project_abstract_away)
     (fun x h ->
       {
         h with
         Memo_sig.data =
           { h.Memo_sig.data with boolean_mvbdu_project_abstract_away = x };
+      })
+    parameters error handler mvbdu_input list_input
+
+let definitely_remove parameters error handler mvbdu_input list_input =
+  gen_bin_mvbdu_list
+    (Mvbdu_algebra.definitely_remove ~boolean_setting)
+    (fun x -> x.Memo_sig.data.boolean_mvbdu_definitely_remove)
+    (fun x h ->
+      {
+        h with
+        Memo_sig.data =
+          { h.Memo_sig.data with boolean_mvbdu_definitely_remove = x };
       })
     parameters error handler mvbdu_input list_input
 
